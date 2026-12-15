@@ -10,7 +10,8 @@ import uvicorn
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.exceptions import TelegramUnauthorizedError
+from aiogram.exceptions import TelegramAPIError, TelegramUnauthorizedError
+from aiogram.types import BotCommand
 
 from app.api_client import NextJsApiClient
 from app.config import Settings, setup_logging
@@ -86,6 +87,18 @@ async def run() -> None:
     async def _run_polling() -> None:
         try:
             await bot.delete_webhook(drop_pending_updates=False)
+            try:
+                await bot.set_my_commands(
+                    [
+                        BotCommand(command="start", description="Войти на портал академии"),
+                        BotCommand(command="status", description="Проверить статус авторизации"),
+                        BotCommand(command="help", description="Справка по использованию бота"),
+                    ]
+                )
+            except TelegramUnauthorizedError:
+                raise
+            except TelegramAPIError as exc:
+                logger.warning("Could not register Telegram bot commands: %s", exc)
             await dp.start_polling(bot, handle_signals=False)
         except TelegramUnauthorizedError:
             logger.error(

@@ -79,6 +79,15 @@ class MaxBotClient:
         """Fetch current bot profile via GET /me."""
         return await self._request("GET", "/me")
 
+    async def set_commands(self, commands: list[dict[str, str]]) -> dict[str, Any]:
+        """Register slash command menu via PATCH /me/commands (fallback PATCH /me)."""
+        try:
+            return await self._request("PATCH", "/me/commands", json={"commands": commands})
+        except MaxApiError as exc:
+            if exc.status_code in (404, 405):
+                return await self._request("PATCH", "/me", json={"commands": commands})
+            raise
+
     async def get_updates(
         self,
         marker: int | None = None,

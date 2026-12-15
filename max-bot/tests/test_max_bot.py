@@ -276,3 +276,41 @@ async def test_max_commands_case_insensitive_mention_and_name_fallback() -> None
     assert captured[0]["first_name"] == "Егор"
     assert max_client.send_message.await_count == 3
     assert max_client.send_message.call_args_list[2].kwargs["text"] == "Функция недоступна"
+
+
+@pytest.mark.asyncio
+async def test_max_set_commands_and_bot_added() -> None:
+    from app.main import BOT_COMMANDS
+    from app.max_client import MaxBotClient
+
+    calls: list[tuple[str, str, dict]] = []
+
+    def max_mock(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path, json.loads(request.content.decode("utf-8"))))
+        if request.url.path == "/me/commands":
+            return httpx.Response(404)
+        return httpx.Response(200, json={"commands": BOT_COMMANDS})
+
+    client = MaxBotClient(token="max-secret-token", transport=httpx.MockTransport(max_mock))
+    result = await client.set_commands(BOT_COMMANDS)
+    await client.aclose()
+
+    assert len(calls) == 2
+    assert calls[0][0] == "PATCH" and calls[0][1] == "/me/commands"
+    assert calls[1][0] == "PATCH" and calls[1][1] == "/me"
+    assert result["commands"] == BOT_COMMANDS
+
+    # bot_added should not crash
+    api_client = NextJsApiClient(
+        api_url="http://web:3000",
+        internal_api_key="super-secret-internal-key",
+        transport=httpx.MockTransport(lambda req: httpx.Response(200)),
+    )
+    max_client = AsyncMock()
+    await dispatch_update(
+        {"update_type": "bot_added", "chat_id": -777123},
+        max_client,
+        api_client,
+        make_settings(),
+    )
+    await api_client.aclose()

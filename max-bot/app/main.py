@@ -23,6 +23,12 @@ from app.notify_server import create_notify_app
 
 logger = logging.getLogger(__name__)
 
+BOT_COMMANDS: list[dict[str, str]] = [
+    {"name": "start", "description": "Войти на портал академии"},
+    {"name": "status", "description": "Проверить статус авторизации"},
+    {"name": "help", "description": "Справка по использованию бота"},
+]
+
 
 async def dispatch_update(
     update: dict[str, Any],
@@ -33,6 +39,10 @@ async def dispatch_update(
     """Route a single Max update to the appropriate handler."""
     update_type = update.get("update_type")
     logger.info("Received Max update: type=%s", update_type)
+
+    if update_type == "bot_added":
+        logger.info("Bot added to Max chat_id=%s", update.get("chat_id"))
+        return
 
     if update_type == "bot_started":
         await handle_bot_started(update, max_client, api_client, settings)
@@ -164,6 +174,11 @@ async def run() -> None:
             me.get("username") or "unknown",
             me.get("name") or "bot",
         )
+        try:
+            await max_client.set_commands(BOT_COMMANDS)
+            logger.info("Registered Max bot slash commands (%d)", len(BOT_COMMANDS))
+        except MaxApiError as exc:
+            logger.warning("Could not register Max bot commands: %s", exc)
     except MaxApiError as exc:
         if exc.status_code in (401, 403):
             logger.error(
