@@ -1,0 +1,176 @@
+"""Entrypoint launching Max Bot long polling and FastAPI notify server together."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import signal
+from typing import Any
+
+import uvicorn
+
+from app.api_client import NextJsApiClient
+from app.config import Settings, setup_logging
+from app.handlers import (
+    handle_bot_started,
+    handle_callback_update,
+    handle_help,
+    handle_start_or_code,
+    handle_status,
+)
+from app.max_client import MaxApiError, MaxBotClient
+from app.notify_server import create_notify_app
+
+logger = logging.getLogger(__name__)
+
+
+async def dispatch_update(
+    update: dict[str, Any],
+    max_client: MaxBotClient,
+    api_client: NextJsApiClient,
+    settings: Settings,
+) -> None:
+    """Route a single Max update to the appropriate handler."""
+    update_type = update.get("update_type")
+
+    if update_type == "bot_started":
+        await handle_bot_started(update, max_client, api_client, settings)
+        return
+
+    if update_type == "message_callback":
+        await handle_callback_update(update, max_client, api_client)
+        return
+
+    if update_type == "message_created":
+        message = update.get("message") or {}
+        recipient = message.get("recipient") or {}
+        sender = message.get("sender") or {}
+        body = message.get("body") or {}
+        text = str(body.get("text") or "").strip()
+        chat_id = recipient.get("chat_id")
+
+        if not text:
+            return
+
+        if text.startswith("/help"):
+            await handle_help(user=sender, chat_id=chat_id, max_client=max_client)
+            return
+
+        if text.startswith("/status"):
+            await handle_status(
+                user=sender,
+                chat_id=chat_id,
+                max_client=max_client,
+                api_client=api_client,
+            )
+            return
+
+        await handle_start_or_code(
+            text=text,
+            user=sender,
+            chat_id=chat_id,
+            max_client=max_client,
+            api_client=api_client,
+            settings=settings,
+        )
+
+
+async def poll_updates(
+    max_client: MaxBotClient,
+    api_client: NextJsApiClient,
+    settings: Settings,
+    stop_event: asyncio.Event,
+) -> None:
+    """Continuously poll GET /updates until stop_event is set."""
+    marker: int | None = None
+    while not stop_event.is_set():
+        try:
+            data = await max_client.get_updates(marker=marker, timeout=30)
+            updates = data.get("updates") or []
+            if "marker" in data and data["marker"] is not None:
+                marker = int(data["marker"])
+            for update in updates:
+                if isinstance(update, dict):
+                    await dispatch_update(update, max_client, api_client, settings)
+        except MaxApiError as exc:
+            logger.warning("Max polling error: %s", exc)
+            await asyncio.sleep(2.0)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.exception("Unexpected error during Max update processing: %s", exc)
+            await asyncio.sleep(1.0)
+
+
+async def run() -> None:
+    """Start Max polling and internal FastAPI server concurrently."""
+    settings = Settings()
+    setup_logging(
+        settings.LOG_LEVEL,
+        secrets=[
+            settings.BOT_TOKEN.get_secret_value(),
+            settings.INTERNAL_API_KEY.get_secret_value(),
+        ],
+    )
+
+    logger.info(
+        "Starting max-bot (API_URL=%s, HTTP_PORT=%d)",
+        settings.API_URL,
+        settings.BOT_HTTP_PORT,
+    )
+
+    api_client = NextJsApiClient(
+        api_url=settings.API_URL,
+        internal_api_key=settings.INTERNAL_API_KEY.get_secret_value(),
+        provider="max",
+    )
+    max_client = MaxBotClient(
+        token=settings.BOT_TOKEN.get_secret_value(),
+        base_url=settings.MAX_API_URL,
+    )
+
+    notify_app = create_notify_app(max_client=max_client, settings=settings)
+    uvicorn_config = uvicorn.Config(
+        app=notify_app,
+        host="0.0.0.0",
+        port=settings.BOT_HTTP_PORT,
+        log_level=settings.LOG_LEVEL.lower(),
+        access_log=False,
+    )
+    uvicorn_server = uvicorn.Server(uvicorn_config)
+
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def _request_shutdown() -> None:
+        logger.info("Shutdown signal received, stopping max-bot...")
+        stop_event.set()
+        uvicorn_server.should_exit = True
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, _request_shutdown)
+        except NotImplementedError:
+            pass
+
+    try:
+        await asyncio.gather(
+            poll_updates(max_client, api_client, settings, stop_event),
+            uvicorn_server.serve(),
+        )
+    finally:
+        await api_client.aclose()
+        await max_client.aclose()
+        logger.info("max-bot stopped cleanly.")
+
+
+def main() -> None:
+    """CLI entrypoint."""
+    try:
+        asyncio.run(run())
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

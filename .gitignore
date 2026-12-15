@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.env
+tg-bot/.env
+max-bot/.env
+.DS_Store

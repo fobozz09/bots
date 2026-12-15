@@ -1,0 +1,31 @@
+services:
+  tg-bot:
+    build:
+      context: ./tg-bot
+      dockerfile: Dockerfile
+    container_name: tg-bot
+    env_file:
+      - ./tg-bot/.env
+    restart: unless-stopped
+    expose:
+      - "3001"
+    networks:
+      - academy_net
+
+  max-bot:
+    build:
+      context: ./max-bot
+      dockerfile: Dockerfile
+    container_name: max-bot
+    env_file:
+      - ./max-bot/.env
+    restart: unless-stopped
+    expose:
+      - "3002"
+    networks:
+      - academy_net
+
+networks:
+  academy_net:
+    name: academy_net
+    driver: bridge
