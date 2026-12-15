@@ -52,6 +52,31 @@ SHARED_NOTIFY_FIXTURES = [
         "attachments": [],
         "admin_url": "https://help.academy.ru/admin/tickets/105",
     },
+    # Exact BotNotifyPayload emitted by academy-support-web/lib/server/notifications.ts
+    {
+        "ticket_id": 106,
+        "room": {"id": 3, "number": "304", "floor": 3},
+        "workstations": [
+            {"id": 12, "label": "PC-04"},
+            {"id": 13, "label": "PC-05"},
+        ],
+        "author": {
+            "first_name": "Алексей",
+            "last_name": "Смирнов",
+            "role": "student",
+            "group_name": "ИС-21",
+            "contact_username": "alex_smirnov",
+        },
+        "description": "На ПК-04 не включается монитор, на ПК-05 нет интернета.",
+        "attachments": [
+            {
+                "file_url": "http://localhost:3000/uploads/tickets/abc/photo1.jpg",
+                "file_type": "image",
+            }
+        ],
+        "admin_panel_url": "http://localhost:3000/admin?ticket=106",
+        "created_at": "2026-11-29T10:15:30.000Z",
+    },
 ]
 
 
@@ -93,7 +118,7 @@ async def test_notify_contract_identical_for_tg_and_max(payload: dict) -> None:
             BOT_HTTP_PORT=3001,
         )
         tg_bot = AsyncMock()
-        tg_bot.send_message = AsyncMock()
+        tg_bot.send_message = AsyncMock(return_value=SimpleNamespace(message_id=1001))
         tg_media = httpx.AsyncClient(
             transport=httpx.MockTransport(lambda req: httpx.Response(404))
         )
@@ -141,7 +166,9 @@ async def test_notify_contract_identical_for_tg_and_max(payload: dict) -> None:
     assert tg_401.status_code == max_401.status_code == 401
     assert tg_401.json() == max_401.json()
     assert tg_200.status_code == max_200.status_code == 200
-    assert tg_200.json() == max_200.json() == {"success": True}
+    assert tg_200.json()["success"] is True and max_200.json()["success"] is True
+    assert tg_200.json()["data"]["delivered"] is True
+    assert max_200.json()["data"]["delivered"] is True
 
 
 @pytest.mark.asyncio

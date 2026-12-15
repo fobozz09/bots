@@ -54,6 +54,7 @@ class NotifyPayload(BaseModel):
     priority: str = "normal"
     attachments: list[AttachmentPayload] = Field(default_factory=list)
     admin_url: str
+    created_at: str | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -109,11 +110,15 @@ def format_ticket_message(payload: NotifyPayload, api_url: str) -> str:
     workstations_text = ", ".join(payload.workstations) if payload.workstations else "вся аудитория"
     role_text = ROLE_LABELS.get(payload.author.role, payload.author.role)
     author_name = f"{payload.author.last_name} {payload.author.first_name}".strip()
+    if not author_name:
+        author_name = payload.author.contact_username or "Пользователь"
 
+    meta_parts = [role_text]
     if payload.author.group_name:
-        author_meta = f"{role_text}, {payload.author.group_name}"
-    else:
-        author_meta = role_text
+        meta_parts.append(payload.author.group_name)
+    if payload.author.contact_username:
+        meta_parts.append(f"@{payload.author.contact_username}")
+    author_meta = ", ".join(meta_parts)
 
     lines = [
         f"🔴 НОВАЯ ЗАЯВКА #{payload.ticket_id}",
@@ -200,7 +205,7 @@ def create_notify_app(max_client: MaxBotClient, settings: Settings) -> FastAPI:
         attachments = ticket_status_keyboard(payload.ticket_id)
 
         try:
-            await max_client.send_message(
+            response_data = await max_client.send_message(
                 chat_id=settings.ADMIN_CHAT_ID,
                 text=text,
                 attachments=attachments,
@@ -217,7 +222,22 @@ def create_notify_app(max_client: MaxBotClient, settings: Settings) -> FastAPI:
                 "Не удалось отправить уведомление в Max",
             )
 
+        msg_body = (
+            (response_data.get("message") or {}).get("body") or {}
+            if isinstance(response_data, dict)
+            else {}
+        )
+        external_message_id = str(msg_body.get("mid") or "")
         logger.info("Ticket #%d notification delivered to Max ADMIN_CHAT_ID", payload.ticket_id)
-        return JSONResponse(status_code=200, content={"success": True})
+        return JSONResponse(
+            status_code=200,
+            content={
+                "success": True,
+                "data": {
+                    "delivered": True,
+                    "external_message_id": external_message_id,
+                },
+            },
+        )
 
     return app

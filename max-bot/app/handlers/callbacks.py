@@ -71,7 +71,17 @@ async def handle_callback_update(
             await _safe_answer(max_client, callback_id, "Заявка уже в этом статусе")
         return
 
-    result = await api_client.update_ticket_status(ticket_id, target_status)
+    raw_user_id = (callback.get("user") or {}).get("user_id") or (update.get("user") or {}).get("user_id")
+    if raw_user_id is None:
+        if callback_id:
+            await _safe_answer(max_client, callback_id, "Не удалось определить пользователя.")
+        return
+
+    result = await api_client.update_ticket_status(
+        ticket_id,
+        target_status,
+        admin_messenger_id=str(raw_user_id),
+    )
 
     if result.already_in_status:
         if callback_id:

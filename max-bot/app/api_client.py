@@ -169,9 +169,9 @@ class NextJsApiClient:
             "token": token,
             "provider": self.provider,
             "messenger_user_id": str(messenger_user_id),
-            "username": username,
-            "first_name": first_name,
-            "last_name": last_name,
+            "username": username[:64] if username else None,
+            "first_name": first_name[:80] if first_name else None,
+            "last_name": last_name[:80] if last_name else None,
         }
         try:
             response = await self._request_with_retry(
@@ -297,14 +297,19 @@ class NextJsApiClient:
         self,
         ticket_id: int,
         status: Literal["in_progress", "resolved"],
+        admin_messenger_id: str,
     ) -> TicketUpdateResult:
-        """Update ticket status via PATCH /api/tickets/{ticket_id}."""
-        path = f"/api/tickets/{ticket_id}"
+        """Update ticket status via PATCH /api/internal/tickets/{ticket_id}/status."""
+        path = f"/api/internal/tickets/{ticket_id}/status"
         try:
             response = await self._request_with_retry(
                 "PATCH",
                 path,
-                json={"status": status},
+                json={
+                    "status": status,
+                    "provider": self.provider,
+                    "admin_messenger_id": str(admin_messenger_id),
+                },
             )
         except (httpx.TimeoutException, httpx.TransportError) as exc:
             logger.error("PATCH %s failed after retries: %s", path, exc)
@@ -330,6 +335,22 @@ class NextJsApiClient:
                 already_in_status=True,
                 error_code=error_code,
                 error_message=error_message or "Заявка уже в этом статусе",
+            )
+
+        if response.status_code == 403 or error_code == "NOT_AN_ADMIN":
+            return TicketUpdateResult(
+                success=False,
+                status_code=response.status_code,
+                error_code=error_code or "NOT_AN_ADMIN",
+                error_message="Недостаточно прав: вы не являетесь администратором.",
+            )
+
+        if response.status_code == 404 or error_code == "TICKET_NOT_FOUND":
+            return TicketUpdateResult(
+                success=False,
+                status_code=response.status_code,
+                error_code=error_code or "TICKET_NOT_FOUND",
+                error_message="Заявка не найдена.",
             )
 
         if response.status_code >= 500:

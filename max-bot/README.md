@@ -31,13 +31,20 @@
 
 ---
 
-## 3. Инструкция запуска
+## 3. Инструкция запуска и слияния с проектом №2 (`academy-support-web`)
 
 ```bash
 cp .env.example .env
-# Заполните BOT_TOKEN, INTERNAL_API_KEY и ADMIN_CHAT_ID в файле .env
+# Заполните BOT_TOKEN, INTERNAL_API_KEY (мин. 16 символов) и ADMIN_CHAT_ID в файле .env
 docker compose up -d --build max-bot
 ```
+
+В `.env` сервиса `web` (`academy-support-web`) укажите:
+- `API_URL=http://web:3000`
+- `MAX_BOT_NOTIFY_URL=http://max-bot:3002/notify`
+- `MAX_DEEPLINK_TEMPLATE=https://max.ru/se1000006913_bot?start={token}`
+- `ADMIN_MAX_IDS=<ID_админа_через_запятую>`
+- `INTERNAL_API_KEY=<тот же ключ, что и в max-bot/.env>`
 
 ---
 

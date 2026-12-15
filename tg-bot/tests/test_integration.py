@@ -68,8 +68,17 @@ async def test_full_auth_and_notify_callback_lifecycle() -> None:
                 },
             )
 
-        if request.method == "PATCH" and request.url.path == "/api/tickets/42":
+        if request.method == "PATCH" and request.url.path == "/api/internal/tickets/42/status":
             body = json.loads(request.content.decode("utf-8"))
+            assert body["provider"] == "telegram"
+            if body.get("admin_messenger_id") != "999888777":
+                return httpx.Response(
+                    403,
+                    json={
+                        "success": False,
+                        "error": {"code": "NOT_AN_ADMIN", "message": "Forbidden"},
+                    },
+                )
             new_status = body["status"]
             state["patch_calls"].append(new_status)
             if state["tickets"][42] == new_status:
@@ -81,7 +90,7 @@ async def test_full_auth_and_notify_callback_lifecycle() -> None:
                     },
                 )
             state["tickets"][42] = new_status
-            return httpx.Response(200, json={"success": True, "status": new_status})
+            return httpx.Response(200, json={"success": True, "data": {"status": new_status}})
 
         return httpx.Response(404)
 
@@ -164,6 +173,7 @@ async def test_full_auth_and_notify_callback_lifecycle() -> None:
 
     cb1 = SimpleNamespace(
         data="ticket:42:in_progress",
+        from_user=SimpleNamespace(id=999888777),
         message=admin_msg,
         answer=AsyncMock(),
     )
@@ -175,10 +185,26 @@ async def test_full_auth_and_notify_callback_lifecycle() -> None:
     assert "Статус: в работе" in admin_msg.edit_text.call_args.args[0]
     cb1.answer.assert_awaited_once_with("Статус обновлён: в работе", show_alert=False)
 
+    # 3b. Non-admin clicks "Решено" -> 403 NOT_AN_ADMIN alert, message unchanged
+    admin_msg.edit_text.reset_mock()
+    cb_non_admin = SimpleNamespace(
+        data="ticket:42:resolved",
+        from_user=SimpleNamespace(id=111222333),
+        message=admin_msg,
+        answer=AsyncMock(),
+    )
+    await handle_ticket_status_callback(cb_non_admin, api_client)
+    cb_non_admin.answer.assert_awaited_once_with(
+        "Недостаточно прав: вы не являетесь администратором.",
+        show_alert=True,
+    )
+    admin_msg.edit_text.assert_not_awaited()
+
     # 4. Duplicate callback -> answerCallbackQuery("Заявка уже в этом статусе"), no edit
     admin_msg.edit_text.reset_mock()
     cb_dup = SimpleNamespace(
         data="ticket:42:in_progress",
+        from_user=SimpleNamespace(id=999888777),
         message=admin_msg,
         answer=AsyncMock(),
     )

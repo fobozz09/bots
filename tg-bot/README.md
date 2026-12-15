@@ -57,9 +57,12 @@ docker compose up -d --build tg-bot
        networks:
          - academy_net
    ```
-3. В `.env` сервиса `web` (Next.js) укажите:
-   - `TG_BOT_NOTIFY_URL=http://tg-bot:3001/notify`
-   - `INTERNAL_API_KEY=<тот же ключ, что и в tg-bot/.env>`
+3. В `.env` сервиса `web` (`academy-support-web`) укажите:
+   - `API_URL=http://web:3000`
+   - `TELEGRAM_BOT_NOTIFY_URL=http://tg-bot:3001/notify`
+   - `TELEGRAM_DEEPLINK_TEMPLATE=https://t.me/Academy_Monitoring_bot?start={token}`
+   - `ADMIN_TELEGRAM_IDS=<ID_админа_через_запятую>` (чтобы при первом входе выдавалась роль `admin` для inline-кнопок)
+   - `INTERNAL_API_KEY=<тот же ключ, минимум 16 символов, что и в tg-bot/.env>`
 
 ---
 
@@ -114,7 +117,13 @@ curl -X POST http://tg-bot:3001/notify \
 
 Ожидаемый ответ:
 ```json
-{"success": true}
+{
+  "success": true,
+  "data": {
+    "delivered": true,
+    "external_message_id": "12345"
+  }
+}
 ```
 
 ### Отсутствующий или неверный ключ (`401 Unauthorized`)

@@ -13,7 +13,7 @@ import httpx
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import BufferedInputFile, InputMediaPhoto
-from fastapi import FastAPI, Header, Request
+from fastapi import BackgroundTasks, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
@@ -64,6 +64,7 @@ class NotifyPayload(BaseModel):
     priority: str = "normal"
     attachments: list[AttachmentPayload] = Field(default_factory=list)
     admin_url: str
+    created_at: str | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -115,12 +116,17 @@ def format_ticket_message(payload: NotifyPayload) -> str:
         else "вся аудитория"
     )
     role_text = ROLE_LABELS.get(payload.author.role, payload.author.role)
-    author_name = f"{html.escape(payload.author.last_name)} {html.escape(payload.author.first_name)}".strip()
+    raw_name = f"{payload.author.last_name} {payload.author.first_name}".strip()
+    if not raw_name:
+        raw_name = payload.author.contact_username or "Пользователь"
+    author_name = html.escape(raw_name)
 
+    meta_parts = [html.escape(role_text)]
     if payload.author.group_name:
-        author_meta = f"{html.escape(role_text)}, {html.escape(payload.author.group_name)}"
-    else:
-        author_meta = html.escape(role_text)
+        meta_parts.append(html.escape(payload.author.group_name))
+    if payload.author.contact_username:
+        meta_parts.append(f"@{html.escape(payload.author.contact_username)}")
+    author_meta = ", ".join(meta_parts)
 
     lines = [
         f"🔴 НОВАЯ ЗАЯВКА #{payload.ticket_id}",
@@ -163,19 +169,27 @@ async def _fetch_media_bytes(
     api_url: str,
 ) -> bytes | None:
     resolved_url = _resolve_media_url(file_url, api_url)
-    try:
-        resp = await client.get(resolved_url)
-        if resp.status_code == 200 and resp.content:
-            return resp.content
-        logger.warning(
-            "Media attachment unavailable (%s): status=%s",
-            resolved_url,
-            resp.status_code,
-        )
-        return None
-    except (httpx.TimeoutException, httpx.TransportError) as exc:
-        logger.warning("Failed to download media %s: %s", resolved_url, exc)
-        return None
+    candidate_urls = [resolved_url]
+
+    parsed = urlparse(file_url)
+    if parsed.scheme in ("http", "https") and parsed.path.startswith("/uploads/"):
+        internal_url = urljoin(api_url.rstrip("/") + "/", parsed.path.lstrip("/"))
+        if internal_url not in candidate_urls:
+            candidate_urls.append(internal_url)
+
+    for url in candidate_urls:
+        try:
+            resp = await client.get(url)
+            if resp.status_code == 200 and resp.content:
+                return resp.content
+            logger.warning(
+                "Media attachment unavailable (%s): status=%s",
+                url,
+                resp.status_code,
+            )
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            logger.warning("Failed to download media %s: %s", url, exc)
+    return None
 
 
 async def _send_attachments(
@@ -236,6 +250,35 @@ async def _send_attachments(
             logger.warning("Failed to send video for ticket #%d: %s", ticket_id, exc)
 
 
+async def _deliver_attachments_background(
+    bot: Bot,
+    chat_id: int,
+    attachments: list[AttachmentPayload],
+    api_url: str,
+    media_client: httpx.AsyncClient | None,
+    ticket_id: int,
+) -> None:
+    if media_client is not None:
+        await _send_attachments(
+            bot=bot,
+            chat_id=chat_id,
+            attachments=attachments,
+            api_url=api_url,
+            media_client=media_client,
+            ticket_id=ticket_id,
+        )
+    else:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(5.0)) as client:
+            await _send_attachments(
+                bot=bot,
+                chat_id=chat_id,
+                attachments=attachments,
+                api_url=api_url,
+                media_client=client,
+                ticket_id=ticket_id,
+            )
+
+
 def create_notify_app(
     bot: Bot,
     settings: Settings,
@@ -278,6 +321,7 @@ def create_notify_app(
     @app.post("/notify")
     async def notify_admin(
         payload: NotifyPayload,
+        background_tasks: BackgroundTasks,
         x_internal_api_key: str | None = Header(default=None, alias="X-Internal-Api-Key"),
     ) -> JSONResponse:
         expected_key = settings.INTERNAL_API_KEY.get_secret_value()
@@ -293,7 +337,7 @@ def create_notify_app(
         keyboard = ticket_status_keyboard(payload.ticket_id)
 
         try:
-            await bot.send_message(
+            sent_message = await bot.send_message(
                 chat_id=settings.ADMIN_CHAT_ID,
                 text=text,
                 parse_mode="HTML",
@@ -313,27 +357,31 @@ def create_notify_app(
             )
 
         if payload.attachments:
-            if media_client is not None:
-                await _send_attachments(
-                    bot=bot,
-                    chat_id=settings.ADMIN_CHAT_ID,
-                    attachments=payload.attachments,
-                    api_url=settings.API_URL,
-                    media_client=media_client,
-                    ticket_id=payload.ticket_id,
-                )
-            else:
-                async with httpx.AsyncClient(timeout=httpx.Timeout(5.0)) as client:
-                    await _send_attachments(
-                        bot=bot,
-                        chat_id=settings.ADMIN_CHAT_ID,
-                        attachments=payload.attachments,
-                        api_url=settings.API_URL,
-                        media_client=client,
-                        ticket_id=payload.ticket_id,
-                    )
+            background_tasks.add_task(
+                _deliver_attachments_background,
+                bot=bot,
+                chat_id=settings.ADMIN_CHAT_ID,
+                attachments=payload.attachments,
+                api_url=settings.API_URL,
+                media_client=media_client,
+                ticket_id=payload.ticket_id,
+            )
 
+        external_message_id = (
+            str(sent_message.message_id)
+            if sent_message is not None and getattr(sent_message, "message_id", None) is not None
+            else ""
+        )
         logger.info("Ticket #%d notification delivered to ADMIN_CHAT_ID", payload.ticket_id)
-        return JSONResponse(status_code=200, content={"success": True})
+        return JSONResponse(
+            status_code=200,
+            content={
+                "success": True,
+                "data": {
+                    "delivered": True,
+                    "external_message_id": external_message_id,
+                },
+            },
+        )
 
     return app

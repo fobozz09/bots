@@ -93,7 +93,10 @@ async def test_max_bot_started_and_six_digit_code() -> None:
 @pytest.mark.asyncio
 async def test_max_notify_and_callback_lifecycle() -> None:
     def nextjs_mock(request: httpx.Request) -> httpx.Response:
-        if request.method == "PATCH" and request.url.path == "/api/tickets/42":
+        if request.method == "PATCH" and request.url.path == "/api/internal/tickets/42/status":
+            body = json.loads(request.content.decode("utf-8"))
+            assert body["provider"] == "max"
+            assert body["admin_messenger_id"] == "999888777"
             return httpx.Response(200, json={"success": True})
         return httpx.Response(404)
 
@@ -139,7 +142,10 @@ async def test_max_notify_and_callback_lifecycle() -> None:
             },
         )
         assert ok.status_code == 200
-        assert ok.json() == {"success": True}
+        assert ok.json() == {
+            "success": True,
+            "data": {"delivered": True, "external_message_id": "mid-1"},
+        }
 
     sent_text = max_client.send_message.call_args.kwargs["text"]
     await dispatch_update(
@@ -148,6 +154,7 @@ async def test_max_notify_and_callback_lifecycle() -> None:
             "callback": {
                 "callback_id": "cb-1",
                 "payload": "ticket:42:resolved",
+                "user": {"user_id": 999888777},
             },
             "message": {
                 "body": {"mid": "mid-1", "text": sent_text},

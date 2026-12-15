@@ -77,10 +77,16 @@ async def process_auth_token(
     )
 
     if result.success:
-        await safe_reply(
-            message,
-            "Вы успешно авторизовались на портале академии. Вернитесь в браузер.",
-        )
+        if result.is_new_user:
+            await safe_reply(
+                message,
+                "Вы успешно авторизовались на портале академии. Вернитесь в браузер и заполните профиль.",
+            )
+        else:
+            await safe_reply(
+                message,
+                "Вы успешно авторизовались на портале академии. Вернитесь в браузер.",
+            )
         return
 
     if result.is_network_error:
@@ -106,6 +112,11 @@ async def process_auth_token(
         await safe_reply(
             message,
             "Ссылка уже была использована. Запросите новую на портале.",
+        )
+    elif code == "PROVIDER_MISMATCH":
+        await safe_reply(
+            message,
+            "Этот код/ссылка предназначены для другого мессенджера. Используйте нужного бота или запросите вход заново на портале.",
         )
     elif code in {"INTERNAL_KEY_INVALID", "INVALID_API_KEY"}:
         logger.error(
