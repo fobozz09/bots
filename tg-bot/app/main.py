@@ -10,6 +10,7 @@ import uvicorn
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramUnauthorizedError
 
 from app.api_client import NextJsApiClient
 from app.config import Settings, setup_logging
@@ -82,11 +83,33 @@ async def run() -> None:
             # Windows event loops do not support add_signal_handler
             pass
 
+    async def _run_polling() -> None:
+        try:
+            await dp.start_polling(bot, handle_signals=False)
+        except TelegramUnauthorizedError:
+            logger.error(
+                "Telegram rejected BOT_TOKEN (401 Unauthorized). "
+                "Verify or regenerate BOT_TOKEN in @BotFather and update tg-bot/.env."
+            )
+            uvicorn_server.should_exit = True
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Telegram polling terminated unexpectedly")
+            uvicorn_server.should_exit = True
+            raise
+
+    async def _run_http() -> None:
+        try:
+            await uvicorn_server.serve()
+        finally:
+            try:
+                await dp.stop_polling()
+            except RuntimeError:
+                pass
+
     try:
-        await asyncio.gather(
-            dp.start_polling(bot, handle_signals=False),
-            uvicorn_server.serve(),
-        )
+        await asyncio.gather(_run_polling(), _run_http())
     finally:
         await api_client.aclose()
         await bot.session.close()

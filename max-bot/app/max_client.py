@@ -75,6 +75,10 @@ class MaxBotClient:
         except ValueError:
             return {}
 
+    async def get_me(self) -> dict[str, Any]:
+        """Fetch current bot profile via GET /me."""
+        return await self._request("GET", "/me")
+
     async def get_updates(
         self,
         marker: int | None = None,

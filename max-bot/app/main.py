@@ -154,9 +154,33 @@ async def run() -> None:
             pass
 
     try:
+        me = await max_client.get_me()
+        logger.info(
+            "Connected to Max Bot API as @%s (%s)",
+            me.get("username") or "unknown",
+            me.get("name") or "bot",
+        )
+    except MaxApiError as exc:
+        if exc.status_code in (401, 403):
+            logger.error(
+                "Max Bot API rejected BOT_TOKEN (status=%s). Verify BOT_TOKEN in max-bot/.env.",
+                exc.status_code,
+            )
+            await api_client.aclose()
+            await max_client.aclose()
+            return
+        logger.warning("Could not fetch Max bot profile on startup: %s", exc)
+
+    async def _run_http() -> None:
+        try:
+            await uvicorn_server.serve()
+        finally:
+            stop_event.set()
+
+    try:
         await asyncio.gather(
             poll_updates(max_client, api_client, settings, stop_event),
-            uvicorn_server.serve(),
+            _run_http(),
         )
     finally:
         await api_client.aclose()

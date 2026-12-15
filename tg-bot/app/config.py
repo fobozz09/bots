@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import logging
 import sys
+from pathlib import Path
 from typing import Iterable
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BASE_DIR = Path(__file__).resolve().parents[1]
 
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables or .env file."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(".env", str(BASE_DIR / ".env")),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -47,6 +50,13 @@ class Settings(BaseSettings):
         ge=1,
         description="Auth token lifetime in seconds",
     )
+
+    @field_validator("BOT_TOKEN", "INTERNAL_API_KEY", mode="before")
+    @classmethod
+    def _clean_secret(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip().strip('"').strip("'")
+        return value
 
     @field_validator("API_URL")
     @classmethod
