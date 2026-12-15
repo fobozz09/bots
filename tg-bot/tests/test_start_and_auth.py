@@ -289,6 +289,22 @@ async def test_help_and_status_commands() -> None:
     await api_200.aclose()
     assert "Петров Иван" in msg_status_200.answer.call_args.args[0]
 
+    # /status escapes HTML characters in display name
+    api_html = NextJsApiClient(
+        api_url=settings.API_URL,
+        internal_api_key=settings.INTERNAL_API_KEY.get_secret_value(),
+        transport=httpx.MockTransport(
+            lambda req: httpx.Response(
+                200,
+                json={"success": True, "data": {"authorized": True, "name": "<Admin & Dev>"}},
+            )
+        ),
+    )
+    msg_status_html = make_message("/status")
+    await handle_status(msg_status_html, api_html)
+    await api_html.aclose()
+    assert "&lt;Admin &amp; Dev&gt;" in msg_status_html.answer.call_args.args[0]
+
 
 @pytest.mark.asyncio
 async def test_telegram_api_error_on_reply_does_not_crash() -> None:

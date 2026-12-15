@@ -134,6 +134,11 @@ async def handle_start(
 ) -> None:
     """Handle /start and /start <auth_token> deep links."""
     args = (command.args or "").strip()
+    logger.info(
+        "Received /start from user_id=%s (has_args=%s)",
+        message.from_user.id if message.from_user else "unknown",
+        bool(args),
+    )
     if not args:
         await safe_reply(
             message,
@@ -153,4 +158,8 @@ async def handle_six_digit_code(
     """Fallback: treat a plain 6-digit message as a one-time auth code."""
     if not message.text:
         return
+    logger.info(
+        "Received 6-digit auth code from user_id=%s",
+        message.from_user.id if message.from_user else "unknown",
+    )
     await process_auth_token(message, message.text.strip(), api_client, settings)

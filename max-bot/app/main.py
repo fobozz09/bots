@@ -32,6 +32,7 @@ async def dispatch_update(
 ) -> None:
     """Route a single Max update to the appropriate handler."""
     update_type = update.get("update_type")
+    logger.info("Received Max update: type=%s", update_type)
 
     if update_type == "bot_started":
         await handle_bot_started(update, max_client, api_client, settings)
@@ -52,11 +53,14 @@ async def dispatch_update(
         if not text:
             return
 
-        if text.startswith("/help"):
+        first_token = text.split(maxsplit=1)[0]
+        cmd = first_token.split("@", maxsplit=1)[0].lower() if first_token.startswith("/") else ""
+
+        if cmd == "/help":
             await handle_help(user=sender, chat_id=chat_id, max_client=max_client)
             return
 
-        if text.startswith("/status"):
+        if cmd == "/status":
             await handle_status(
                 user=sender,
                 chat_id=chat_id,

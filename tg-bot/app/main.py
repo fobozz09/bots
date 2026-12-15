@@ -85,6 +85,7 @@ async def run() -> None:
 
     async def _run_polling() -> None:
         try:
+            await bot.delete_webhook(drop_pending_updates=False)
             await dp.start_polling(bot, handle_signals=False)
         except TelegramUnauthorizedError:
             logger.error(

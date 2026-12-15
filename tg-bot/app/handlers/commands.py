@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import logging
 
 from aiogram import Router
@@ -64,7 +65,7 @@ async def handle_status(message: Message, api_client: NextJsApiClient) -> None:
 
     if result.success and result.authorized:
         name = result.display_name or user.full_name or str(user.id)
-        await safe_reply(message, f"Вы авторизованы на портале под именем: {name}.")
+        await safe_reply(message, f"Вы авторизованы на портале под именем: {html.escape(name)}.")
         return
 
     await safe_reply(message, "Не удалось проверить статус авторизации. Попробуйте позже.")

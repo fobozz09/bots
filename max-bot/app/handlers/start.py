@@ -78,7 +78,7 @@ async def process_auth_token(
         token=cleaned,
         messenger_user_id=str(raw_user_id),
         username=user.get("username"),
-        first_name=user.get("first_name"),
+        first_name=user.get("first_name") or user.get("name"),
         last_name=user.get("last_name"),
     )
 
@@ -184,8 +184,11 @@ async def handle_start_or_code(
 ) -> bool:
     """Handle /start [token] command or plain 6-digit code. Returns True if handled."""
     stripped = text.strip()
-    if stripped.startswith("/start"):
-        parts = stripped.split(maxsplit=1)
+    parts = stripped.split(maxsplit=1)
+    first_token = parts[0] if parts else ""
+    cmd = first_token.split("@", maxsplit=1)[0].lower() if first_token.startswith("/") else ""
+
+    if cmd == "/start":
         if len(parts) == 1 or not parts[1].strip():
             await safe_reply(
                 max_client,

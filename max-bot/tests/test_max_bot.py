@@ -200,3 +200,72 @@ async def test_max_notify_api_failure_returns_502() -> None:
         )
     assert resp.status_code == 502
     assert resp.json()["error"]["code"] == "MAX_SEND_FAILED"
+
+
+@pytest.mark.asyncio
+async def test_max_commands_case_insensitive_mention_and_name_fallback() -> None:
+    captured: list[dict] = []
+
+    def nextjs_mock(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/api/auth/confirm":
+            captured.append(json.loads(request.content.decode("utf-8")))
+            return httpx.Response(200, json={"success": True})
+        if request.method == "GET" and request.url.path == "/api/auth/me":
+            return httpx.Response(404)
+        return httpx.Response(404)
+
+    settings = make_settings()
+    api_client = NextJsApiClient(
+        api_url=settings.API_URL,
+        internal_api_key=settings.INTERNAL_API_KEY.get_secret_value(),
+        transport=httpx.MockTransport(nextjs_mock),
+    )
+    max_client = AsyncMock()
+    max_client.send_message = AsyncMock(return_value={})
+
+    await dispatch_update(
+        {
+            "update_type": "message_created",
+            "message": {
+                "recipient": {"chat_id": 777},
+                "sender": {"user_id": 1001, "name": "Егор", "username": "egor"},
+                "body": {"text": "/START@se1000006913_bot 123456"},
+            },
+        },
+        max_client,
+        api_client,
+        settings,
+    )
+    await dispatch_update(
+        {
+            "update_type": "message_created",
+            "message": {
+                "recipient": {"chat_id": 777},
+                "sender": {"user_id": 1001},
+                "body": {"text": "/HELP@se1000006913_bot"},
+            },
+        },
+        max_client,
+        api_client,
+        settings,
+    )
+    await dispatch_update(
+        {
+            "update_type": "message_created",
+            "message": {
+                "recipient": {"chat_id": 777},
+                "sender": {"user_id": 1001},
+                "body": {"text": "/STATUS"},
+            },
+        },
+        max_client,
+        api_client,
+        settings,
+    )
+    await api_client.aclose()
+
+    assert len(captured) == 1
+    assert captured[0]["token"] == "123456"
+    assert captured[0]["first_name"] == "Егор"
+    assert max_client.send_message.await_count == 3
+    assert max_client.send_message.call_args_list[2].kwargs["text"] == "Функция недоступна"
