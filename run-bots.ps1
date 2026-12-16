@@ -21,19 +21,29 @@ function Get-PythonLauncher {
     throw "Python не найден. Установите Python 3.11+ и добавьте его в PATH."
 }
 
-function Ensure-Venv($name, $dir) {
+function Ensure-Venv($name, $dir, $checkModules) {
+    # Вывод pip/импортов в stderr не должен считаться фатальной ошибкой PowerShell
+    $ErrorActionPreference = "Continue"
     $botDir = Join-Path $root $dir
     $venvPython = Join-Path $botDir ".venv\Scripts\python.exe"
-    if (Test-Path $venvPython) { return $venvPython }
 
-    Write-Host "[$name] Первый запуск: создаю venv и ставлю зависимости (1-2 минуты)..." -ForegroundColor Cyan
-    $python = Get-PythonLauncher
-    & $python -m venv (Join-Path $botDir ".venv")
-    if ($LASTEXITCODE -ne 0) { throw "[$name] Не удалось создать venv" }
+    if (-not (Test-Path $venvPython)) {
+        Write-Host "[$name] Первый запуск: создаю venv (1-2 минуты)..." -ForegroundColor Cyan
+        $python = Get-PythonLauncher
+        & $python -m venv (Join-Path $botDir ".venv")
+        if ($LASTEXITCODE -ne 0) { throw "[$name] Не удалось создать venv" }
+    }
 
-    & $venvPython -m pip install --quiet --upgrade pip
-    & $venvPython -m pip install --quiet -r (Join-Path $botDir "requirements.txt")
-    if ($LASTEXITCODE -ne 0) { throw "[$name] Не удалось установить зависимости" }
+    # Проверяем, что зависимости на месте (venv мог остаться пустым после копирования)
+    & $venvPython -c "import $checkModules" 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "[$name] Устанавливаю зависимости (1-2 минуты)..." -ForegroundColor Cyan
+        & $venvPython -m pip install --quiet --upgrade pip
+        & $venvPython -m pip install --quiet -r (Join-Path $botDir "requirements.txt")
+        if ($LASTEXITCODE -ne 0) { throw "[$name] Не удалось установить зависимости" }
+        & $venvPython -c "import $checkModules" 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "[$name] Зависимости установлены, но не импортируются" }
+    }
     return $venvPython
 }
 
@@ -73,6 +83,7 @@ function Start-Bot($name, $dir, $python) {
         Remove-Item $pidFile -ErrorAction SilentlyContinue
     }
 
+    $env:PYTHONUNBUFFERED = "1"
     $proc = Start-Process -FilePath $python `
         -ArgumentList "-m", "app.main" `
         -WorkingDirectory (Join-Path $root $dir) `
@@ -85,8 +96,8 @@ function Start-Bot($name, $dir, $python) {
 }
 
 $bots = @(
-    @{ Name = "tg-bot";  Dir = "tg-bot" },
-    @{ Name = "max-bot"; Dir = "max-bot" }
+    @{ Name = "tg-bot";  Dir = "tg-bot";  Modules = "aiogram, uvicorn, fastapi, httpx, pydantic_settings" },
+    @{ Name = "max-bot"; Dir = "max-bot"; Modules = "uvicorn, fastapi, httpx, pydantic_settings" }
 )
 
 $ready = @()
@@ -94,7 +105,7 @@ foreach ($bot in $bots) {
     $name = $bot.Name
     $dir = $bot.Dir
     try {
-        $python = Ensure-Venv $name $dir
+        $python = Ensure-Venv $name $dir $bot.Modules
         if (-not (Ensure-Env $name $dir)) { continue }
         if (-not (Test-Token $name $dir)) { continue }
         $ready += @{ Name = $name; Dir = $dir; Python = $python }
