@@ -1,4 +1,4 @@
-# Остановка ботов, запущенных через run-bots.ps1
+﻿# Остановка ботов, запущенных через run-bots.ps1
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 foreach ($name in @("tg-bot", "max-bot")) {
