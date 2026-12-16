@@ -7,3 +7,7 @@ __pycache__/
 tg-bot/.env
 max-bot/.env
 .DS_Store
+
+# локальные логи и pid-файлы запущенных ботов
+*.log
+*.pid
