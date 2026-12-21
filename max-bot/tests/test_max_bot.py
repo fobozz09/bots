@@ -282,6 +282,83 @@ async def test_max_commands_case_insensitive_mention_and_name_fallback() -> None
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("text", "api_code", "expected_reply", "api_called"),
+    [
+        (
+            "12345",
+            None,
+            "Неверный код. Код должен состоять из 6 цифр. Запросите новый код на портале.",
+            False,
+        ),
+        (
+            "000000",
+            "TOKEN_INVALID",
+            "Неверный код. Проверьте код с портала и попробуйте ещё раз.",
+            True,
+        ),
+        (
+            "000000",
+            "TOKEN_EXPIRED",
+            "Срок действия кода истёк (5 минут). Запросите новый код на портале.",
+            True,
+        ),
+        (
+            "000000",
+            "TOKEN_ALREADY_USED",
+            "Этот код уже был использован. Запросите новый код на портале.",
+            True,
+        ),
+    ],
+)
+async def test_max_wrong_code_returns_error(
+    text: str,
+    api_code: str | None,
+    expected_reply: str,
+    api_called: bool,
+) -> None:
+    calls: list[str] = []
+
+    def nextjs_mock(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        return httpx.Response(
+            400,
+            json={
+                "success": False,
+                "error": {"code": api_code, "message": "error"},
+            },
+        )
+
+    settings = make_settings()
+    api_client = NextJsApiClient(
+        api_url=settings.API_URL,
+        internal_api_key=settings.INTERNAL_API_KEY.get_secret_value(),
+        transport=httpx.MockTransport(nextjs_mock),
+    )
+    max_client = AsyncMock()
+    max_client.send_message = AsyncMock(return_value={})
+
+    await dispatch_update(
+        {
+            "update_type": "message_created",
+            "message": {
+                "recipient": {"chat_id": 777},
+                "sender": {"user_id": 1001, "name": "Егор"},
+                "body": {"text": text},
+            },
+        },
+        max_client,
+        api_client,
+        settings,
+    )
+    await api_client.aclose()
+
+    assert calls == (["/api/auth/confirm"] if api_called else [])
+    max_client.send_message.assert_awaited_once()
+    assert max_client.send_message.call_args.kwargs["text"] == expected_reply
+
+
+@pytest.mark.asyncio
 async def test_max_set_commands_and_bot_added() -> None:
     from app.main import BOT_COMMANDS
     from app.max_client import MaxBotClient

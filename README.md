@@ -86,7 +86,7 @@ sh scripts/run-tests.sh                      # если зависимости �
 docker compose -f docker-compose.test.yml run --rm --build tests
 ```
 
-Тесты состоят из трёх наборов: `tg-bot/tests` (30), `max-bot/tests` (7),
+Тесты состоят из трёх наборов: `tg-bot/tests` (32), `max-bot/tests` (11),
 `tests/contract` (5). Вывод pytest (`-v`) показывает каждый тест по имени.
 
 ## Локальный запуск без Docker (Windows)
@@ -145,6 +145,6 @@ docker compose -f docker-compose.test.yml run --rm --build tests
 
 | Команда | Описание |
 |---|---|
-| `/start` | Приветствие / вход по диплинку `?start=<token>` или 6-значному коду |
+| `/start` | Приветствие / вход по диплинку `?start=<token>` или 6-значному коду; неверный/истёкший/использованный код и код не из 6 цифр отклоняются с понятной ошибкой |
 | `/status` | Подсказка, где на портале посмотреть статус входа и привязки (без запроса к API) |
 | `/help` | Справка |

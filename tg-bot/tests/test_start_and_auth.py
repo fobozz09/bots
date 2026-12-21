@@ -170,10 +170,10 @@ async def test_six_digit_fallback_calls_confirm() -> None:
 @pytest.mark.parametrize(
     ("code", "expected_text"),
     [
-        ("TOKEN_EXPIRED", "Срок действия ссылки истёк (5 минут). Запросите новую на портале."),
-        ("TOKEN_INVALID", "Ссылка недействительна. Запросите новую на портале."),
-        ("TOKEN_ALREADY_USED", "Ссылка уже была использована. Запросите новую на портале."),
-        ("PROVIDER_MISMATCH", "Этот код/ссылка предназначены для другого мессенджера. Используйте нужного бота или запросите вход заново на портале."),
+        ("TOKEN_EXPIRED", "Срок действия кода истёк (5 минут). Запросите новый код на портале."),
+        ("TOKEN_INVALID", "Неверный код. Проверьте код с портала и попробуйте ещё раз."),
+        ("TOKEN_ALREADY_USED", "Этот код уже был использован. Запросите новый код на портале."),
+        ("PROVIDER_MISMATCH", "Этот код предназначен для другого мессенджера. Используйте нужного бота или запросите новый код на портале."),
         ("INTERNAL_KEY_INVALID", "Сервис временно недоступен."),
     ],
 )
@@ -195,6 +195,53 @@ async def test_api_error_codes_mapping(code: str, expected_text: str) -> None:
     await api_client.aclose()
 
     msg.answer.assert_awaited_once_with(expected_text)
+
+
+@pytest.mark.asyncio
+async def test_wrong_code_format_returns_error_without_api_call() -> None:
+    api_client = NextJsApiClient(
+        api_url="http://web:3000",
+        internal_api_key="super-secret-internal-key",
+        transport=httpx.MockTransport(lambda request: pytest.fail("API must not be called")),
+    )
+    settings = make_settings()
+    msg = make_message("12345")
+    await handle_six_digit_code(msg, api_client, settings)
+    await api_client.aclose()
+
+    msg.answer.assert_awaited_once_with(
+        "Неверный код. Код должен состоять из 6 цифр. Запросите новый код на портале."
+    )
+
+
+@pytest.mark.asyncio
+async def test_wrong_six_digit_code_returns_error_from_core() -> None:
+    seen_tokens: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_tokens.append(json.loads(request.content.decode("utf-8"))["token"])
+        return httpx.Response(
+            400,
+            json={
+                "success": False,
+                "error": {"code": "TOKEN_INVALID", "message": "Токен авторизации не найден."},
+            },
+        )
+
+    api_client = NextJsApiClient(
+        api_url="http://web:3000",
+        internal_api_key="super-secret-internal-key",
+        transport=httpx.MockTransport(handler),
+    )
+    settings = make_settings()
+    msg = make_message("000000")
+    await handle_six_digit_code(msg, api_client, settings)
+    await api_client.aclose()
+
+    assert seen_tokens == ["000000"]
+    msg.answer.assert_awaited_once_with(
+        "Неверный код. Проверьте код с портала и попробуйте ещё раз."
+    )
 
 
 @pytest.mark.asyncio

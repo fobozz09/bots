@@ -57,13 +57,23 @@ async def process_auth_token(
     cleaned = token.strip()
 
     if not is_valid_auth_token(cleaned):
-        await safe_reply(
-            max_client,
-            chat_id=chat_id,
-            user_id=numeric_user_id,
-            text="Ссылка авторизации повреждена. Запросите новую на портале",
-        )
+        if cleaned.isdigit():
+            await safe_reply(
+                max_client,
+                chat_id=chat_id,
+                user_id=numeric_user_id,
+                text="Неверный код. Код должен состоять из 6 цифр. Запросите новый код на портале.",
+            )
+        else:
+            await safe_reply(
+                max_client,
+                chat_id=chat_id,
+                user_id=numeric_user_id,
+                text="Ссылка авторизации повреждена. Запросите новую на портале",
+            )
         return
+
+    is_code = bool(SIX_DIGIT_RE.fullmatch(cleaned))
 
     if raw_user_id is None:
         await safe_reply(
@@ -111,32 +121,48 @@ async def process_auth_token(
     code = result.error_code
     if code == "TOKEN_EXPIRED":
         minutes = max(1, settings.AUTH_TOKEN_TTL_SECONDS // 60)
+        if is_code:
+            text = f"Срок действия кода истёк ({minutes} минут). Запросите новый код на портале."
+        else:
+            text = f"Срок действия ссылки истёк ({minutes} минут). Запросите новую на портале."
         await safe_reply(
             max_client,
             chat_id=chat_id,
             user_id=numeric_user_id,
-            text=f"Срок действия ссылки истёк ({minutes} минут). Запросите новую на портале.",
+            text=text,
         )
     elif code == "TOKEN_INVALID":
+        if is_code:
+            text = "Неверный код. Проверьте код с портала и попробуйте ещё раз."
+        else:
+            text = "Ссылка недействительна. Запросите новую на портале."
         await safe_reply(
             max_client,
             chat_id=chat_id,
             user_id=numeric_user_id,
-            text="Ссылка недействительна. Запросите новую на портале.",
+            text=text,
         )
     elif code == "TOKEN_ALREADY_USED":
+        if is_code:
+            text = "Этот код уже был использован. Запросите новый код на портале."
+        else:
+            text = "Ссылка уже была использована. Запросите новую на портале."
         await safe_reply(
             max_client,
             chat_id=chat_id,
             user_id=numeric_user_id,
-            text="Ссылка уже была использована. Запросите новую на портале.",
+            text=text,
         )
     elif code == "PROVIDER_MISMATCH":
+        if is_code:
+            text = "Этот код предназначен для другого мессенджера. Используйте нужного бота или запросите новый код на портале."
+        else:
+            text = "Эта ссылка предназначена для другого мессенджера. Используйте нужного бота или запросите вход заново на портале."
         await safe_reply(
             max_client,
             chat_id=chat_id,
             user_id=numeric_user_id,
-            text="Этот код/ссылка предназначены для другого мессенджера. Используйте нужного бота или запросите вход заново на портале.",
+            text=text,
         )
     elif code in {"INTERNAL_KEY_INVALID", "INVALID_API_KEY"}:
         logger.error(
@@ -222,7 +248,7 @@ async def handle_start_or_code(
         )
         return True
 
-    if SIX_DIGIT_RE.fullmatch(stripped):
+    if stripped.isdigit():
         await process_auth_token(
             token=stripped,
             user=user,
