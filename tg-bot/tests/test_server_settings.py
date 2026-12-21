@@ -1,0 +1,36 @@
+"""Server-related configuration tests for tg-bot."""
+
+from __future__ import annotations
+
+from app.config import Settings
+from app.main import _telegram_commands
+
+
+def make_settings(**overrides) -> Settings:
+    values = dict(
+        BOT_TOKEN="123456:SECRET_BOT_TOKEN",
+        API_URL="http://web:3000",
+        INTERNAL_API_KEY="super-secret-internal-key",
+        ADMIN_CHAT_ID=-1001234567890,
+        LOG_LEVEL="INFO",
+    )
+    values.update(overrides)
+    return Settings(**values)
+
+
+def test_http_bind_defaults_for_container_network() -> None:
+    settings = make_settings()
+    assert settings.BOT_HTTP_HOST == "0.0.0.0"
+    assert settings.BOT_HTTP_PORT == 3001
+
+
+def test_http_bind_can_be_overridden_from_env() -> None:
+    settings = make_settings(BOT_HTTP_HOST="127.0.0.1", BOT_HTTP_PORT=3101)
+    assert settings.BOT_HTTP_HOST == "127.0.0.1"
+    assert settings.BOT_HTTP_PORT == 3101
+
+
+def test_telegram_commands_are_plain_without_bot_suffix() -> None:
+    commands = _telegram_commands()
+    assert [c.command for c in commands] == ["start", "status", "help"]
+    assert all("@" not in c.command for c in commands)

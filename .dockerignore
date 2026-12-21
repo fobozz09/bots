@@ -1,0 +1,13 @@
+# Контекст сборки для тестового образа (корень репозитория)
+.git
+.gitignore
+.gitattributes
+**/.venv
+**/__pycache__
+**/*.pyc
+**/*.pyo
+**/.pytest_cache
+**/.env
+**/*.log
+**/*.pid
+README.md

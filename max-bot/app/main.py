@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import signal
+from collections.abc import Callable
 from typing import Any
 
 import uvicorn
@@ -94,8 +95,13 @@ async def poll_updates(
     api_client: NextJsApiClient,
     settings: Settings,
     stop_event: asyncio.Event,
+    shutdown: Callable[[], None] | None = None,
 ) -> None:
-    """Continuously poll GET /updates until stop_event is set."""
+    """Continuously poll GET /updates until stop_event is set.
+
+    Transient network errors are retried indefinitely; an invalid/revoked token
+    (401/403) stops polling and requests process shutdown.
+    """
     marker: int | None = None
     while not stop_event.is_set():
         try:
@@ -107,6 +113,16 @@ async def poll_updates(
                 if isinstance(update, dict):
                     await dispatch_update(update, max_client, api_client, settings)
         except MaxApiError as exc:
+            if exc.status_code in (401, 403):
+                logger.error(
+                    "Max Bot API rejected BOT_TOKEN during polling (status=%s). "
+                    "Verify BOT_TOKEN in max-bot/.env.",
+                    exc.status_code,
+                )
+                stop_event.set()
+                if shutdown is not None:
+                    shutdown()
+                return
             logger.warning("Max polling error: %s", exc)
             await asyncio.sleep(2.0)
         except asyncio.CancelledError:
@@ -116,8 +132,11 @@ async def poll_updates(
             await asyncio.sleep(1.0)
 
 
-async def run() -> None:
-    """Start Max polling and internal FastAPI server concurrently."""
+async def run() -> int:
+    """Start Max polling and internal FastAPI server concurrently.
+
+    Returns a process exit code (non-zero for fatal configuration errors).
+    """
     settings = Settings()
     setup_logging(
         settings.LOG_LEVEL,
@@ -146,7 +165,7 @@ async def run() -> None:
     notify_app = create_notify_app(max_client=max_client, settings=settings)
     uvicorn_config = uvicorn.Config(
         app=notify_app,
-        host="0.0.0.0",
+        host=settings.BOT_HTTP_HOST,
         port=settings.BOT_HTTP_PORT,
         log_level=settings.LOG_LEVEL.lower(),
         access_log=False,
@@ -154,7 +173,11 @@ async def run() -> None:
     uvicorn_server = uvicorn.Server(uvicorn_config)
 
     stop_event = asyncio.Event()
+    exit_code = 0
     loop = asyncio.get_running_loop()
+
+    def _stop_http() -> None:
+        uvicorn_server.should_exit = True
 
     def _request_shutdown() -> None:
         logger.info("Shutdown signal received, stopping max-bot...")
@@ -167,8 +190,42 @@ async def run() -> None:
         except NotImplementedError:
             pass
 
-    try:
-        me = await max_client.get_me()
+    async def _wait_or_stop(timeout: float) -> bool:
+        """Wait ``timeout`` seconds; return True early if shutdown was requested."""
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=timeout)
+            return True
+        except asyncio.TimeoutError:
+            return False
+
+    async def _connect_api() -> dict[str, Any] | None:
+        """Fetch bot profile, retrying transient network errors with backoff."""
+        nonlocal exit_code
+        delay = 2.0
+        while not stop_event.is_set():
+            try:
+                return await max_client.get_me()
+            except MaxApiError as exc:
+                if exc.status_code in (401, 403):
+                    logger.error(
+                        "Max Bot API rejected BOT_TOKEN (status=%s). "
+                        "Verify BOT_TOKEN in max-bot/.env.",
+                        exc.status_code,
+                    )
+                    exit_code = 1
+                    return None
+                logger.warning(
+                    "Max Bot API unavailable during startup (%s); retrying in %.0fs",
+                    exc,
+                    delay,
+                )
+                if await _wait_or_stop(delay):
+                    return None
+                delay = min(delay * 2, 60.0)
+        return None
+
+    me = await _connect_api()
+    if me is not None:
         logger.info(
             "Connected to Max Bot API as @%s (%s)",
             me.get("username") or "unknown",
@@ -179,16 +236,9 @@ async def run() -> None:
             logger.info("Registered Max bot slash commands (%d)", len(BOT_COMMANDS))
         except MaxApiError as exc:
             logger.warning("Could not register Max bot commands: %s", exc)
-    except MaxApiError as exc:
-        if exc.status_code in (401, 403):
-            logger.error(
-                "Max Bot API rejected BOT_TOKEN (status=%s). Verify BOT_TOKEN in max-bot/.env.",
-                exc.status_code,
-            )
-            await api_client.aclose()
-            await max_client.aclose()
-            return
-        logger.warning("Could not fetch Max bot profile on startup: %s", exc)
+    else:
+        stop_event.set()
+        uvicorn_server.should_exit = True
 
     async def _run_http() -> None:
         try:
@@ -197,22 +247,32 @@ async def run() -> None:
             stop_event.set()
 
     try:
-        await asyncio.gather(
-            poll_updates(max_client, api_client, settings, stop_event),
-            _run_http(),
-        )
+        if exit_code == 0 and not stop_event.is_set():
+            await asyncio.gather(
+                poll_updates(
+                    max_client,
+                    api_client,
+                    settings,
+                    stop_event,
+                    shutdown=_stop_http,
+                ),
+                _run_http(),
+            )
     finally:
         await api_client.aclose()
         await max_client.aclose()
         logger.info("max-bot stopped cleanly.")
+    return exit_code
 
 
 def main() -> None:
     """CLI entrypoint."""
     try:
-        asyncio.run(run())
+        code = asyncio.run(run())
     except KeyboardInterrupt:
-        pass
+        code = 0
+    if code:
+        raise SystemExit(code)
 
 
 if __name__ == "__main__":

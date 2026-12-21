@@ -35,6 +35,10 @@ class Settings(BaseSettings):
         ...,
         description="Telegram chat or supergroup ID for sysadmin notifications",
     )
+    BOT_HTTP_HOST: str = Field(
+        default="0.0.0.0",
+        description="Bind address for the internal FastAPI server (keep internal to the container network)",
+    )
     BOT_HTTP_PORT: int = Field(
         default=3001,
         ge=1,
