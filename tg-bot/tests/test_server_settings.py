@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from app.config import Settings
-from app.main import _telegram_commands, split_proxy_urls
+from app.main import _telegram_commands, build_proxy_chain, split_proxy_urls
 
 
 def make_settings(**overrides) -> Settings:
@@ -55,3 +55,23 @@ def test_proxy_url_accepts_multiple_entries() -> None:
         TELEGRAM_PROXY_URL="socks5://a.example:1080,socks5://b.example:1080"
     )
     assert len(split_proxy_urls(settings.TELEGRAM_PROXY_URL)) == 2
+
+
+def test_proxy_chain_starts_with_direct_when_requested() -> None:
+    raw = "direct,socks5://a.example:1080,DIRECT,socks5://b.example:1080"
+    assert build_proxy_chain(raw) == [
+        None,
+        "socks5://a.example:1080",
+        "socks5://b.example:1080",
+    ]
+
+
+def test_proxy_chain_empty_means_direct_only() -> None:
+    assert build_proxy_chain(None) == [None]
+    assert build_proxy_chain("  ") == [None]
+
+
+def test_proxy_chain_without_direct_uses_only_proxies() -> None:
+    assert build_proxy_chain("socks5://a.example:1080") == [
+        "socks5://a.example:1080"
+    ]

@@ -110,7 +110,7 @@ docker compose -f docker-compose.test.yml run --rm --build tests
 | `MAX_API_URL` | Нет | `https://platform-api.max.ru` | Базовый URL Max Bot API |
 | `LOG_LEVEL` | Нет | `INFO` | Уровень логирования |
 | `AUTH_TOKEN_TTL_SECONDS` | Нет | `300` | Время жизни токена авторизации |
-| `TELEGRAM_PROXY_URL` (tg-bot) | Нет | — | Прокси для Telegram Bot API, если `api.telegram.org` недоступен напрямую: `socks5://host:1080`, `socks5://user:pass@host:1080` или `http://host:3128`. Можно перечислить несколько через запятую — бот автоматически переключится на рабочий (проверка каждые 60 с и при старте). В `tg-bot/.env.example` уже подставлены публичные прокси, проверенные с сети, где `api.telegram.org` недоступен |
+| `TELEGRAM_PROXY_URL` (tg-bot) | Нет | — | Прокси для Telegram Bot API, если `api.telegram.org` недоступен напрямую: `socks5://host:1080`, `socks5://user:pass@host:1080` или `http://host:3128`. Можно перечислить несколько через запятую — бот автоматически переключится на рабочий (проверка каждые 60 с и при старте). Слово `direct` в списке означает прямое подключение (через VPN/обычную сеть). В `tg-bot/.env.example` стоит `direct` + публичные прокси как резерв |
 
 ## Команды ботов
 

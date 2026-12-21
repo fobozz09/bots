@@ -39,6 +39,23 @@ def split_proxy_urls(raw: str | None) -> list[str]:
     return list(dict.fromkeys(parts))
 
 
+def build_proxy_chain(raw: str | None) -> list[str | None]:
+    """Build ordered connection routes; ``direct`` means no proxy.
+
+    ``direct``/``none`` entries are normalised to ``None`` (direct connection
+    through the host network/VPN). An empty setting also means direct.
+    """
+    items = split_proxy_urls(raw)
+    if not items:
+        return [None]
+    chain: list[str | None] = []
+    for item in items:
+        route = None if item.lower() in {"direct", "none"} else item
+        if route not in chain:
+            chain.append(route)
+    return chain
+
+
 def _telegram_commands() -> list[BotCommand]:
     return [
         BotCommand(command="start", description="Войти на портал академии"),
@@ -88,9 +105,7 @@ async def run(proxy_url: str | None = None, rotate_on_failure: bool = False) -> 
         internal_api_key=settings.INTERNAL_API_KEY.get_secret_value(),
         provider="telegram",
     )
-    effective_proxy = proxy_url if proxy_url is not None else (
-        (settings.TELEGRAM_PROXY_URL or "").strip() or None
-    )
+    effective_proxy = proxy_url
     if effective_proxy:
         logger.info("Telegram Bot API will be accessed via configured proxy")
         bot_session = AiohttpSession(proxy=effective_proxy)
@@ -100,6 +115,7 @@ async def run(proxy_url: str | None = None, rotate_on_failure: bool = False) -> 
             default=DefaultBotProperties(parse_mode=ParseMode.HTML),
         )
     else:
+        logger.info("Telegram Bot API will be accessed directly (no proxy)")
         bot = Bot(
             token=settings.BOT_TOKEN.get_secret_value(),
             default=DefaultBotProperties(parse_mode=ParseMode.HTML),
@@ -314,7 +330,7 @@ def main() -> None:
         raw_proxies = Settings().TELEGRAM_PROXY_URL
     except Exception:
         raw_proxies = None
-    proxies: list[str | None] = list(split_proxy_urls(raw_proxies)) or [None]
+    proxies = build_proxy_chain(raw_proxies)
     rotate = len(proxies) > 1
     index = 0
     try:
