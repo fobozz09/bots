@@ -20,7 +20,6 @@ docker-compose.yml      прод-запуск обоих ботов (restart, he
 docker-compose.test.yml запуск тестов в контейнере
 Dockerfile.test         образ для тестов
 run-tests.cmd           запуск тестов в Docker на Windows (двойной щелчок)
-start-bots.cmd / run-bots.ps1 / stop-bots.ps1 — локальный запуск без Docker (Windows)
 ```
 
 ## Секреты (токены)
@@ -88,15 +87,6 @@ docker compose -f docker-compose.test.yml run --rm --build tests
 
 Тесты состоят из трёх наборов: `tg-bot/tests` (32), `max-bot/tests` (11),
 `tests/contract` (5). Вывод pytest (`-v`) показывает каждый тест по имени.
-
-## Локальный запуск без Docker (Windows)
-
-Нужен Python 3.11+ с галочкой «Add Python to PATH».
-
-1. Дважды щёлкните `start-bots.cmd`.
-2. При первом запуске скрипт создаст venv, поставит зависимости, создаст `.env` из
-   `.env.example` и попросит вписать `BOT_TOKEN`. Впишите токены и запустите снова.
-3. Остановка: `stop-bots.ps1`. Логи: `tg-bot.log`, `max-bot.log`.
 
 ## Переменные окружения
 
