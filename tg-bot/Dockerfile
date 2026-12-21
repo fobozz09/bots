@@ -4,7 +4,9 @@ FROM python:3.11-slim AS builder
 WORKDIR /build
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    PIP_DEFAULT_TIMEOUT=60 \
+    PIP_RETRIES=5
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip \
