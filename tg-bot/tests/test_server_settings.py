@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from app.config import Settings
-from app.main import _telegram_commands
+from app.main import _telegram_commands, split_proxy_urls
 
 
 def make_settings(**overrides) -> Settings:
@@ -34,3 +34,24 @@ def test_telegram_commands_are_plain_without_bot_suffix() -> None:
     commands = _telegram_commands()
     assert [c.command for c in commands] == ["start", "status", "help"]
     assert all("@" not in c.command for c in commands)
+
+
+def test_split_proxy_urls_handles_list_and_duplicates() -> None:
+    raw = "socks5://a.example:1080, socks5://b.example:1080; http://c.example:3128"
+    assert split_proxy_urls(raw) == [
+        "socks5://a.example:1080",
+        "socks5://b.example:1080",
+        "http://c.example:3128",
+    ]
+
+
+def test_split_proxy_urls_empty_means_direct_connection() -> None:
+    assert split_proxy_urls(None) == []
+    assert split_proxy_urls("  ") == []
+
+
+def test_proxy_url_accepts_multiple_entries() -> None:
+    settings = make_settings(
+        TELEGRAM_PROXY_URL="socks5://a.example:1080,socks5://b.example:1080"
+    )
+    assert len(split_proxy_urls(settings.TELEGRAM_PROXY_URL)) == 2
