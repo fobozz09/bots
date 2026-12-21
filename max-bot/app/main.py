@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 BOT_COMMANDS: list[dict[str, str]] = [
     {"name": "start", "description": "Войти на портал академии"},
-    {"name": "status", "description": "Проверить статус авторизации"},
+    {"name": "status", "description": "Где посмотреть статус входа"},
     {"name": "help", "description": "Справка по использованию бота"},
 ]
 
@@ -76,7 +76,6 @@ async def dispatch_update(
                 user=sender,
                 chat_id=chat_id,
                 max_client=max_client,
-                api_client=api_client,
             )
             return
 

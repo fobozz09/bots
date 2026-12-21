@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import signal
 
 import uvicorn
@@ -24,11 +25,41 @@ logger = logging.getLogger(__name__)
 POLLING_RETRY_INITIAL_SECONDS = 5.0
 POLLING_RETRY_MAX_SECONDS = 60.0
 
+# Exit code telling main() to try the next proxy from TELEGRAM_PROXY_URL list
+PROXY_ROTATE_EXIT_CODE = 2
+PROXY_FAILURE_THRESHOLD = 2
+PROXY_STARTUP_REQUEST_TIMEOUT_SECONDS = 10
+PROXY_WATCHDOG_INTERVAL_SECONDS = 60.0
+PROXY_WATCHDOG_REQUEST_TIMEOUT_SECONDS = 15
+
+
+def split_proxy_urls(raw: str | None) -> list[str]:
+    """Split TELEGRAM_PROXY_URL value (comma/semicolon/space separated) into a list."""
+    parts = [part.strip() for part in re.split(r"[\s,;]+", raw or "") if part.strip()]
+    return list(dict.fromkeys(parts))
+
+
+def build_proxy_chain(raw: str | None) -> list[str | None]:
+    """Build ordered connection routes; ``direct`` means no proxy.
+
+    ``direct``/``none`` entries are normalised to ``None`` (direct connection
+    through the host network/VPN). An empty setting also means direct.
+    """
+    items = split_proxy_urls(raw)
+    if not items:
+        return [None]
+    chain: list[str | None] = []
+    for item in items:
+        route = None if item.lower() in {"direct", "none"} else item
+        if route not in chain:
+            chain.append(route)
+    return chain
+
 
 def _telegram_commands() -> list[BotCommand]:
     return [
         BotCommand(command="start", description="Войти на портал академии"),
-        BotCommand(command="status", description="Проверить статус авторизации"),
+        BotCommand(command="status", description="Где посмотреть статус входа"),
         BotCommand(command="help", description="Справка по использованию бота"),
     ]
 
@@ -44,11 +75,14 @@ def build_dispatcher(api_client: NextJsApiClient, settings: Settings) -> Dispatc
     return dp
 
 
-async def run() -> int:
+async def run(proxy_url: str | None = None, rotate_on_failure: bool = False) -> int:
     """Start Telegram polling and the internal FastAPI server concurrently.
 
     Temporary network/API errors are retried with exponential backoff so the bot
     survives restarts of the network or Telegram API on a long-running server.
+    If ``rotate_on_failure`` is True and the configured proxy stops working, the
+    function returns ``PROXY_ROTATE_EXIT_CODE`` so main() can switch to the next
+    proxy from the ``TELEGRAM_PROXY_URL`` list.
     Returns a process exit code (non-zero for fatal configuration errors).
     """
     settings = Settings()
@@ -71,16 +105,17 @@ async def run() -> int:
         internal_api_key=settings.INTERNAL_API_KEY.get_secret_value(),
         provider="telegram",
     )
-    proxy_url = (settings.TELEGRAM_PROXY_URL or "").strip() or None
-    if proxy_url:
+    effective_proxy = proxy_url
+    if effective_proxy:
         logger.info("Telegram Bot API will be accessed via configured proxy")
-        bot_session = AiohttpSession(proxy=proxy_url)
+        bot_session = AiohttpSession(proxy=effective_proxy)
         bot = Bot(
             token=settings.BOT_TOKEN.get_secret_value(),
             session=bot_session,
             default=DefaultBotProperties(parse_mode=ParseMode.HTML),
         )
     else:
+        logger.info("Telegram Bot API will be accessed directly (no proxy)")
         bot = Bot(
             token=settings.BOT_TOKEN.get_secret_value(),
             default=DefaultBotProperties(parse_mode=ParseMode.HTML),
@@ -101,11 +136,21 @@ async def run() -> int:
     shutdown_event = asyncio.Event()
     exit_code = 0
 
-    def _request_shutdown() -> None:
-        logger.info("Shutdown signal received, stopping tg-bot...")
+    def _trigger_shutdown() -> None:
         shutdown_event.set()
         uvicorn_server.should_exit = True
-        asyncio.create_task(dp.stop_polling())
+
+        async def _stop_polling_safe() -> None:
+            try:
+                await dp.stop_polling()
+            except RuntimeError:
+                pass
+
+        asyncio.create_task(_stop_polling_safe())
+
+    def _request_shutdown() -> None:
+        logger.info("Shutdown signal received, stopping tg-bot...")
+        _trigger_shutdown()
 
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:
@@ -128,47 +173,72 @@ async def run() -> int:
             "Verify or regenerate BOT_TOKEN in @BotFather and update tg-bot/.env."
         )
 
-    async def _setup_bot() -> bool:
-        """Delete webhook and register commands, retrying transient network errors."""
+    request_timeout = (
+        PROXY_STARTUP_REQUEST_TIMEOUT_SECONDS if rotate_on_failure else None
+    )
+
+    async def _setup_bot() -> str:
+        """Delete webhook and register commands, retrying transient network errors.
+
+        Returns ``"ok"``, ``"fatal"`` (invalid token) or ``"rotate"`` (proxy is
+        dead and another one from the list should be tried).
+        """
         delay = 1.0
+        failures = 0
         while not shutdown_event.is_set():
             try:
-                await bot.delete_webhook(drop_pending_updates=False)
+                await bot.delete_webhook(
+                    drop_pending_updates=False,
+                    request_timeout=request_timeout,
+                )
             except TelegramUnauthorizedError:
                 _log_unauthorized()
-                return False
+                return "fatal"
             except (TelegramAPIError, asyncio.TimeoutError) as exc:
+                failures += 1
+                if rotate_on_failure and failures >= PROXY_FAILURE_THRESHOLD:
+                    logger.warning(
+                        "Telegram API is unreachable through the current proxy (%d attempts): %s",
+                        failures,
+                        exc,
+                    )
+                    return "rotate"
                 logger.warning(
                     "Telegram API unavailable during startup (%s); retrying in %.0fs",
                     exc,
                     delay,
                 )
                 if await _sleep_or_shutdown(delay):
-                    return False
+                    return "shutdown"
                 delay = min(delay * 2, POLLING_RETRY_MAX_SECONDS)
                 continue
 
             try:
-                await bot.set_my_commands(_telegram_commands())
+                await bot.set_my_commands(
+                    _telegram_commands(),
+                    request_timeout=request_timeout,
+                )
             except TelegramUnauthorizedError:
                 _log_unauthorized()
-                return False
+                return "fatal"
             except (TelegramAPIError, asyncio.TimeoutError) as exc:
                 logger.warning("Could not register Telegram bot commands: %s", exc)
-            return True
-        return False
+            return "ok"
+        return "shutdown"
 
     async def _run_polling() -> None:
         nonlocal exit_code
-        if not await _setup_bot():
-            if shutdown_event.is_set():
-                uvicorn_server.should_exit = True
-                return
-            exit_code = 1
-            uvicorn_server.should_exit = True
+        setup_result = await _setup_bot()
+        if setup_result != "ok":
+            if setup_result == "rotate":
+                exit_code = PROXY_ROTATE_EXIT_CODE
+            elif setup_result == "fatal":
+                exit_code = 1
+            _trigger_shutdown()
             return
 
         delay = POLLING_RETRY_INITIAL_SECONDS
+        failures = 0
         while not shutdown_event.is_set():
             try:
                 await dp.start_polling(bot, handle_signals=False)
@@ -176,11 +246,21 @@ async def run() -> int:
             except TelegramUnauthorizedError:
                 _log_unauthorized()
                 exit_code = 1
-                uvicorn_server.should_exit = True
+                _trigger_shutdown()
                 return
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                failures += 1
+                if rotate_on_failure and failures >= PROXY_FAILURE_THRESHOLD:
+                    logger.warning(
+                        "Telegram polling failed through the current proxy (%d attempts): %s",
+                        failures,
+                        exc,
+                    )
+                    exit_code = PROXY_ROTATE_EXIT_CODE
+                    _trigger_shutdown()
+                    return
                 logger.warning(
                     "Telegram polling terminated unexpectedly (%s); restarting in %.0fs",
                     exc,
@@ -189,6 +269,41 @@ async def run() -> int:
                 if await _sleep_or_shutdown(delay):
                     return
                 delay = min(delay * 2, POLLING_RETRY_MAX_SECONDS)
+
+    async def _proxy_watchdog() -> None:
+        """Periodically check Telegram API via the active proxy and request rotation if it dies."""
+        nonlocal exit_code
+        if not rotate_on_failure:
+            return
+        failures = 0
+        while not shutdown_event.is_set():
+            if await _sleep_or_shutdown(PROXY_WATCHDOG_INTERVAL_SECONDS):
+                return
+            try:
+                await bot.get_me(
+                    request_timeout=PROXY_WATCHDOG_REQUEST_TIMEOUT_SECONDS
+                )
+                failures = 0
+            except TelegramUnauthorizedError:
+                _log_unauthorized()
+                exit_code = 1
+                _trigger_shutdown()
+                return
+            except (TelegramAPIError, asyncio.TimeoutError) as exc:
+                failures += 1
+                logger.warning(
+                    "Telegram health check failed via current proxy (%d/%d): %s",
+                    failures,
+                    PROXY_FAILURE_THRESHOLD,
+                    exc,
+                )
+                if failures >= PROXY_FAILURE_THRESHOLD:
+                    logger.warning(
+                        "Telegram API is unreachable through the current proxy; switching to next proxy"
+                    )
+                    exit_code = PROXY_ROTATE_EXIT_CODE
+                    _trigger_shutdown()
+                    return
 
     async def _run_http() -> None:
         try:
@@ -201,7 +316,7 @@ async def run() -> int:
                 pass
 
     try:
-        await asyncio.gather(_run_polling(), _run_http())
+        await asyncio.gather(_run_polling(), _run_http(), _proxy_watchdog())
     finally:
         await api_client.aclose()
         await bot.session.close()
@@ -210,13 +325,33 @@ async def run() -> int:
 
 
 def main() -> None:
-    """CLI entrypoint."""
+    """CLI entrypoint. Rotates through proxies from TELEGRAM_PROXY_URL if configured."""
     try:
-        code = asyncio.run(run())
+        raw_proxies = Settings().TELEGRAM_PROXY_URL
+    except Exception:
+        raw_proxies = None
+    proxies = build_proxy_chain(raw_proxies)
+    rotate = len(proxies) > 1
+    index = 0
+    try:
+        while True:
+            proxy = proxies[index % len(proxies)]
+            code = asyncio.run(
+                run(proxy_url=proxy, rotate_on_failure=rotate)
+            )
+            if code == PROXY_ROTATE_EXIT_CODE and rotate:
+                logger.warning(
+                    "Switching to next Telegram proxy (%d/%d)",
+                    (index + 1) % len(proxies) + 1,
+                    len(proxies),
+                )
+                index += 1
+                continue
+            if code:
+                raise SystemExit(code)
+            return
     except KeyboardInterrupt:
-        code = 0
-    if code:
-        raise SystemExit(code)
+        return
 
 
 if __name__ == "__main__":

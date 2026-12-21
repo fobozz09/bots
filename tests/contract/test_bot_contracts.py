@@ -238,3 +238,102 @@ async def test_auth_confirm_contract_identical_for_tg_and_max() -> None:
     assert {k: v for k, v in sent_bodies["telegram"].items() if k != "provider"} == {
         k: v for k, v in sent_bodies["max"].items() if k != "provider"
     }
+
+
+@pytest.mark.asyncio
+async def test_internal_ticket_status_contract_identical_for_tg_and_max() -> None:
+    """Both bots must call the exact endpoint/body/error codes of academy-support-web."""
+    captured: dict[str, list[tuple[str, str, dict]]] = {}
+
+    def make_transport(tag: str) -> httpx.MockTransport:
+        captured[tag] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            assert request.headers.get("X-Internal-Api-Key") == "shared-key"
+            body = json.loads(request.content.decode("utf-8"))
+            captured[tag].append((request.method, request.url.path, body))
+            ticket_id = int(request.url.path.split("/")[4])
+            if ticket_id == 42:
+                return httpx.Response(
+                    200,
+                    json={
+                        "success": True,
+                        "data": {
+                            "ticket_id": 42,
+                            "status": "resolved",
+                            "room_status_color": "green",
+                            "updated_at": "2026-12-14T19:40:00.000Z",
+                        },
+                    },
+                )
+            if ticket_id == 43:
+                return httpx.Response(
+                    401,
+                    json={
+                        "success": False,
+                        "error": {"code": "INVALID_API_KEY", "message": "Неверный X-Internal-Api-Key."},
+                    },
+                )
+            if ticket_id == 44:
+                return httpx.Response(
+                    403,
+                    json={
+                        "success": False,
+                        "error": {"code": "NOT_AN_ADMIN", "message": "Пользователь не является администратором."},
+                    },
+                )
+            return httpx.Response(
+                404,
+                json={
+                    "success": False,
+                    "error": {"code": "TICKET_NOT_FOUND", "message": "Заявка не найдена."},
+                },
+            )
+
+        return httpx.MockTransport(handler)
+
+    for bot_dir, tag, provider in (
+        (TG_BOT_DIR, "telegram", "telegram"),
+        (MAX_BOT_DIR, "max", "max"),
+    ):
+        with isolated_bot_modules(bot_dir):
+            from app.api_client import NextJsApiClient
+
+            api = NextJsApiClient(
+                api_url="http://web:3000",
+                internal_api_key="shared-key",
+                provider=provider,
+                transport=make_transport(tag),
+            )
+
+            ok_res = await api.update_ticket_status(42, "resolved", "999888777")
+            key_res = await api.update_ticket_status(43, "in_progress", "999888777")
+            admin_res = await api.update_ticket_status(44, "in_progress", "999888777")
+            missing_res = await api.update_ticket_status(45, "in_progress", "999888777")
+            await api.aclose()
+
+        assert ok_res.success is True and ok_res.status_code == 200
+        assert key_res.success is False and key_res.error_code == "INVALID_API_KEY"
+        assert admin_res.success is False and admin_res.status_code == 403
+        assert admin_res.error_code == "NOT_AN_ADMIN"
+        assert missing_res.success is False and missing_res.status_code == 404
+        assert missing_res.error_code == "TICKET_NOT_FOUND"
+
+        first_method, first_path, first_body = captured[tag][0]
+        assert first_method == "PATCH"
+        assert first_path == "/api/internal/tickets/42/status"
+        assert first_body == {
+            "status": "resolved",
+            "provider": provider,
+            "admin_messenger_id": "999888777",
+        }
+
+    assert [call[1] for call in captured["telegram"]] == [
+        "/api/internal/tickets/42/status",
+        "/api/internal/tickets/43/status",
+        "/api/internal/tickets/44/status",
+        "/api/internal/tickets/45/status",
+    ]
+    assert [call[1] for call in captured["max"]] == [
+        call[1] for call in captured["telegram"]
+    ]

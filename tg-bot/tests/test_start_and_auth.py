@@ -14,7 +14,7 @@ from aiogram.filters import CommandObject
 
 from app.api_client import NextJsApiClient
 from app.config import SecretRedactionFilter, Settings
-from app.handlers.commands import HELP_TEXT, handle_help, handle_status
+from app.handlers.commands import HELP_TEXT, STATUS_HINT_TEXT, handle_help, handle_status
 from app.handlers.start import handle_six_digit_code, handle_start, is_valid_auth_token
 
 
@@ -170,10 +170,10 @@ async def test_six_digit_fallback_calls_confirm() -> None:
 @pytest.mark.parametrize(
     ("code", "expected_text"),
     [
-        ("TOKEN_EXPIRED", "Срок действия ссылки истёк (5 минут). Запросите новую на портале."),
-        ("TOKEN_INVALID", "Ссылка недействительна. Запросите новую на портале."),
-        ("TOKEN_ALREADY_USED", "Ссылка уже была использована. Запросите новую на портале."),
-        ("PROVIDER_MISMATCH", "Этот код/ссылка предназначены для другого мессенджера. Используйте нужного бота или запросите вход заново на портале."),
+        ("TOKEN_EXPIRED", "Срок действия кода истёк (5 минут). Запросите новый код на портале."),
+        ("TOKEN_INVALID", "Неверный код. Проверьте код с портала и попробуйте ещё раз."),
+        ("TOKEN_ALREADY_USED", "Этот код уже был использован. Запросите новый код на портале."),
+        ("PROVIDER_MISMATCH", "Этот код предназначен для другого мессенджера. Используйте нужного бота или запросите новый код на портале."),
         ("INTERNAL_KEY_INVALID", "Сервис временно недоступен."),
     ],
 )
@@ -195,6 +195,53 @@ async def test_api_error_codes_mapping(code: str, expected_text: str) -> None:
     await api_client.aclose()
 
     msg.answer.assert_awaited_once_with(expected_text)
+
+
+@pytest.mark.asyncio
+async def test_wrong_code_format_returns_error_without_api_call() -> None:
+    api_client = NextJsApiClient(
+        api_url="http://web:3000",
+        internal_api_key="super-secret-internal-key",
+        transport=httpx.MockTransport(lambda request: pytest.fail("API must not be called")),
+    )
+    settings = make_settings()
+    msg = make_message("12345")
+    await handle_six_digit_code(msg, api_client, settings)
+    await api_client.aclose()
+
+    msg.answer.assert_awaited_once_with(
+        "Неверный код. Код должен состоять из 6 цифр. Запросите новый код на портале."
+    )
+
+
+@pytest.mark.asyncio
+async def test_wrong_six_digit_code_returns_error_from_core() -> None:
+    seen_tokens: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_tokens.append(json.loads(request.content.decode("utf-8"))["token"])
+        return httpx.Response(
+            400,
+            json={
+                "success": False,
+                "error": {"code": "TOKEN_INVALID", "message": "Токен авторизации не найден."},
+            },
+        )
+
+    api_client = NextJsApiClient(
+        api_url="http://web:3000",
+        internal_api_key="super-secret-internal-key",
+        transport=httpx.MockTransport(handler),
+    )
+    settings = make_settings()
+    msg = make_message("000000")
+    await handle_six_digit_code(msg, api_client, settings)
+    await api_client.aclose()
+
+    assert seen_tokens == ["000000"]
+    msg.answer.assert_awaited_once_with(
+        "Неверный код. Проверьте код с портала и попробуйте ещё раз."
+    )
 
 
 @pytest.mark.asyncio
@@ -250,61 +297,17 @@ async def test_timeout_retries_and_does_not_crash() -> None:
 
 @pytest.mark.asyncio
 async def test_help_and_status_commands() -> None:
-    settings = make_settings()
-
     msg_help = make_message("/help")
     await handle_help(msg_help)
     msg_help.answer.assert_awaited_once_with(HELP_TEXT)
+    assert "в профиле на портале" in HELP_TEXT
 
-    # /status when 404 -> "Функция недоступна"
-    api_404 = NextJsApiClient(
-        api_url=settings.API_URL,
-        internal_api_key=settings.INTERNAL_API_KEY.get_secret_value(),
-        transport=httpx.MockTransport(lambda req: httpx.Response(404)),
-    )
-    msg_status_404 = make_message("/status")
-    await handle_status(msg_status_404, api_404)
-    await api_404.aclose()
-    msg_status_404.answer.assert_awaited_once_with("Функция недоступна")
-
-    # /status when 200 -> reports user name
-    api_200 = NextJsApiClient(
-        api_url=settings.API_URL,
-        internal_api_key=settings.INTERNAL_API_KEY.get_secret_value(),
-        transport=httpx.MockTransport(
-            lambda req: httpx.Response(
-                200,
-                json={
-                    "success": True,
-                    "data": {
-                        "authorized": True,
-                        "first_name": "Иван",
-                        "last_name": "Петров",
-                    },
-                },
-            )
-        ),
-    )
-    msg_status_200 = make_message("/status")
-    await handle_status(msg_status_200, api_200)
-    await api_200.aclose()
-    assert "Петров Иван" in msg_status_200.answer.call_args.args[0]
-
-    # /status escapes HTML characters in display name
-    api_html = NextJsApiClient(
-        api_url=settings.API_URL,
-        internal_api_key=settings.INTERNAL_API_KEY.get_secret_value(),
-        transport=httpx.MockTransport(
-            lambda req: httpx.Response(
-                200,
-                json={"success": True, "data": {"authorized": True, "name": "<Admin & Dev>"}},
-            )
-        ),
-    )
-    msg_status_html = make_message("/status")
-    await handle_status(msg_status_html, api_html)
-    await api_html.aclose()
-    assert "&lt;Admin &amp; Dev&gt;" in msg_status_html.answer.call_args.args[0]
+    # Upstream academy-support-web has no bot-facing account status endpoint:
+    # /status only explains where to check and never calls the API.
+    msg_status = make_message("/status")
+    await handle_status(msg_status)
+    msg_status.answer.assert_awaited_once_with(STATUS_HINT_TEXT)
+    assert "в профиле на портале" in STATUS_HINT_TEXT
 
 
 @pytest.mark.asyncio

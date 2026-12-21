@@ -91,7 +91,7 @@ async def handle_callback_update(
     if not result.success:
         if result.error_code in {"INTERNAL_KEY_INVALID", "INVALID_API_KEY"}:
             logger.error(
-                "Configuration error: Next.js rejected X-Internal-Api-Key on PATCH /api/tickets/%d",
+                "Configuration error: Next.js rejected X-Internal-Api-Key on PATCH /api/internal/tickets/%d/status",
                 ticket_id,
             )
             if callback_id:

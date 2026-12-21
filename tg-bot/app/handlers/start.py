@@ -57,12 +57,19 @@ async def process_auth_token(
     """Validate token format, call POST /api/auth/confirm, and reply to the user."""
     cleaned = token.strip()
     if not is_valid_auth_token(cleaned):
-        await safe_reply(
-            message,
-            "Ссылка авторизации повреждена. Запросите новую на портале",
-        )
+        if cleaned.isdigit():
+            await safe_reply(
+                message,
+                "Неверный код. Код должен состоять из 6 цифр. Запросите новый код на портале.",
+            )
+        else:
+            await safe_reply(
+                message,
+                "Ссылка авторизации повреждена. Запросите новую на портале",
+            )
         return
 
+    is_code = bool(SIX_DIGIT_RE.fullmatch(cleaned))
     user = message.from_user
     if user is None:
         await safe_reply(message, "Не удалось определить пользователя Telegram.")
@@ -99,25 +106,49 @@ async def process_auth_token(
     code = result.error_code
     if code == "TOKEN_EXPIRED":
         minutes = _format_ttl_minutes(settings.AUTH_TOKEN_TTL_SECONDS)
-        await safe_reply(
-            message,
-            f"Срок действия ссылки истёк ({minutes} минут). Запросите новую на портале.",
-        )
+        if is_code:
+            await safe_reply(
+                message,
+                f"Срок действия кода истёк ({minutes} минут). Запросите новый код на портале.",
+            )
+        else:
+            await safe_reply(
+                message,
+                f"Срок действия ссылки истёк ({minutes} минут). Запросите новую на портале.",
+            )
     elif code == "TOKEN_INVALID":
-        await safe_reply(
-            message,
-            "Ссылка недействительна. Запросите новую на портале.",
-        )
+        if is_code:
+            await safe_reply(
+                message,
+                "Неверный код. Проверьте код с портала и попробуйте ещё раз.",
+            )
+        else:
+            await safe_reply(
+                message,
+                "Ссылка недействительна. Запросите новую на портале.",
+            )
     elif code == "TOKEN_ALREADY_USED":
-        await safe_reply(
-            message,
-            "Ссылка уже была использована. Запросите новую на портале.",
-        )
+        if is_code:
+            await safe_reply(
+                message,
+                "Этот код уже был использован. Запросите новый код на портале.",
+            )
+        else:
+            await safe_reply(
+                message,
+                "Ссылка уже была использована. Запросите новую на портале.",
+            )
     elif code == "PROVIDER_MISMATCH":
-        await safe_reply(
-            message,
-            "Этот код/ссылка предназначены для другого мессенджера. Используйте нужного бота или запросите вход заново на портале.",
-        )
+        if is_code:
+            await safe_reply(
+                message,
+                "Этот код предназначен для другого мессенджера. Используйте нужного бота или запросите новый код на портале.",
+            )
+        else:
+            await safe_reply(
+                message,
+                "Эта ссылка предназначена для другого мессенджера. Используйте нужного бота или запросите вход заново на портале.",
+            )
     elif code in {"INTERNAL_KEY_INVALID", "INVALID_API_KEY"}:
         logger.error(
             "Configuration error: Next.js rejected X-Internal-Api-Key on /api/auth/confirm (code=%s)",
@@ -160,17 +191,17 @@ async def handle_start(
     await process_auth_token(message, args, api_client, settings)
 
 
-@router.message(F.text.regexp(r"^\s*\d{6}\s*$"))
+@router.message(F.text.regexp(r"^\s*\d+\s*$"))
 async def handle_six_digit_code(
     message: Message,
     api_client: NextJsApiClient,
     settings: Settings,
 ) -> None:
-    """Fallback: treat a plain 6-digit message as a one-time auth code."""
+    """Fallback: treat a plain numeric message as an auth code and report invalid format."""
     if not message.text:
         return
     logger.info(
-        "Received 6-digit auth code from user_id=%s",
+        "Received numeric auth code from user_id=%s",
         message.from_user.id if message.from_user else "unknown",
     )
     await process_auth_token(message, message.text.strip(), api_client, settings)

@@ -25,22 +25,8 @@ class AuthConfirmResult:
 
 
 @dataclass(slots=True)
-class AuthStatusResult:
-    """Normalized result of GET /api/auth/me."""
-
-    success: bool
-    status_code: int
-    authorized: bool = False
-    display_name: str | None = None
-    role: str | None = None
-    not_implemented: bool = False
-    error_code: str | None = None
-    is_network_error: bool = False
-
-
-@dataclass(slots=True)
 class TicketUpdateResult:
-    """Normalized result of PATCH /api/tickets/{id}."""
+    """Normalized result of PATCH /api/internal/tickets/{id}/status."""
 
     success: bool
     status_code: int
@@ -220,77 +206,6 @@ class NextJsApiClient:
             status_code=response.status_code,
             error_code=error_code,
             error_message=error_message,
-        )
-
-    async def get_auth_status(self, messenger_user_id: str) -> AuthStatusResult:
-        """Fetch current authorization status via GET /api/auth/me."""
-        try:
-            response = await self._request_with_retry(
-                "GET",
-                "/api/auth/me",
-                params={
-                    "messenger_user_id": str(messenger_user_id),
-                    "provider": self.provider,
-                },
-            )
-        except (httpx.TimeoutException, httpx.TransportError) as exc:
-            logger.error("GET /api/auth/me failed after retries: %s", exc)
-            return AuthStatusResult(
-                success=False,
-                status_code=0,
-                is_network_error=True,
-            )
-
-        if response.status_code == 404:
-            return AuthStatusResult(
-                success=False,
-                status_code=404,
-                not_implemented=True,
-            )
-
-        if response.status_code == 200:
-            try:
-                payload = response.json()
-            except ValueError:
-                payload = {}
-            data = payload.get("data") if isinstance(payload, dict) else None
-            user_obj = data if isinstance(data, dict) else (payload if isinstance(payload, dict) else {})
-            authorized = bool(
-                user_obj.get("authorized", True)
-                if isinstance(payload, dict) and payload.get("success", True)
-                else False
-            )
-            parts = [
-                str(user_obj[k]).strip()
-                for k in ("last_name", "first_name")
-                if user_obj.get(k)
-            ]
-            display_name = " ".join(parts) if parts else user_obj.get("username") or user_obj.get("name")
-            if display_name is not None:
-                display_name = str(display_name)
-            role = str(user_obj["role"]) if user_obj.get("role") else None
-            return AuthStatusResult(
-                success=True,
-                status_code=200,
-                authorized=authorized,
-                display_name=display_name,
-                role=role,
-            )
-
-        error_code, _ = self._parse_error_body(response)
-        if response.status_code >= 500:
-            logger.error("GET /api/auth/me returned %s: code=%s", response.status_code, error_code)
-            return AuthStatusResult(
-                success=False,
-                status_code=response.status_code,
-                error_code=error_code,
-                is_network_error=True,
-            )
-
-        return AuthStatusResult(
-            success=False,
-            status_code=response.status_code,
-            error_code=error_code,
         )
 
     async def update_ticket_status(
