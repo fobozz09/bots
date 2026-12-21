@@ -54,6 +54,13 @@ class Settings(BaseSettings):
         ge=1,
         description="Auth token lifetime in seconds",
     )
+    TELEGRAM_PROXY_URL: str | None = Field(
+        default=None,
+        description=(
+            "Optional proxy for Telegram Bot API, e.g. socks5://user:pass@host:1080 "
+            "or http://host:3128. Needed where api.telegram.org is unreachable directly."
+        ),
+    )
 
     @field_validator("BOT_TOKEN", "INTERNAL_API_KEY", mode="before")
     @classmethod

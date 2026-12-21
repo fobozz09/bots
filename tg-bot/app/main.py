@@ -9,6 +9,7 @@ import signal
 import uvicorn
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
+from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramAPIError, TelegramUnauthorizedError
 from aiogram.types import BotCommand
@@ -70,10 +71,20 @@ async def run() -> int:
         internal_api_key=settings.INTERNAL_API_KEY.get_secret_value(),
         provider="telegram",
     )
-    bot = Bot(
-        token=settings.BOT_TOKEN.get_secret_value(),
-        default=DefaultBotProperties(parse_mode=ParseMode.HTML),
-    )
+    proxy_url = (settings.TELEGRAM_PROXY_URL or "").strip() or None
+    if proxy_url:
+        logger.info("Telegram Bot API will be accessed via configured proxy")
+        bot_session = AiohttpSession(proxy=proxy_url)
+        bot = Bot(
+            token=settings.BOT_TOKEN.get_secret_value(),
+            session=bot_session,
+            default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+        )
+    else:
+        bot = Bot(
+            token=settings.BOT_TOKEN.get_secret_value(),
+            default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+        )
     dp = build_dispatcher(api_client=api_client, settings=settings)
 
     notify_app = create_notify_app(bot=bot, settings=settings)
