@@ -59,7 +59,7 @@ def build_proxy_chain(raw: str | None) -> list[str | None]:
 def _telegram_commands() -> list[BotCommand]:
     return [
         BotCommand(command="start", description="Войти на портал академии"),
-        BotCommand(command="status", description="Проверить статус авторизации"),
+        BotCommand(command="status", description="Где посмотреть статус входа"),
         BotCommand(command="help", description="Справка по использованию бота"),
     ]
 

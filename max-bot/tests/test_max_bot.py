@@ -211,14 +211,16 @@ async def test_max_notify_api_failure_returns_502() -> None:
 
 @pytest.mark.asyncio
 async def test_max_commands_case_insensitive_mention_and_name_fallback() -> None:
+    from app.handlers.commands import STATUS_HINT_TEXT
+
     captured: list[dict] = []
+    request_paths: list[str] = []
 
     def nextjs_mock(request: httpx.Request) -> httpx.Response:
+        request_paths.append(f"{request.method} {request.url.path}")
         if request.method == "POST" and request.url.path == "/api/auth/confirm":
             captured.append(json.loads(request.content.decode("utf-8")))
             return httpx.Response(200, json={"success": True})
-        if request.method == "GET" and request.url.path == "/api/auth/me":
-            return httpx.Response(404)
         return httpx.Response(404)
 
     settings = make_settings()
@@ -274,8 +276,9 @@ async def test_max_commands_case_insensitive_mention_and_name_fallback() -> None
     assert len(captured) == 1
     assert captured[0]["token"] == "123456"
     assert captured[0]["first_name"] == "Егор"
+    assert request_paths == ["POST /api/auth/confirm"]
     assert max_client.send_message.await_count == 3
-    assert max_client.send_message.call_args_list[2].kwargs["text"] == "Функция недоступна"
+    assert max_client.send_message.call_args_list[2].kwargs["text"] == STATUS_HINT_TEXT
 
 
 @pytest.mark.asyncio

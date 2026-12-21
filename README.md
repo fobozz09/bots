@@ -69,8 +69,9 @@ start-bots.cmd / run-bots.ps1 / stop-bots.ps1 — локальный запус�
 (недоступен `api.telegram.org` / `platform-api.max.ru`) бот не падает, а переподключается
 с экспоненциальной задержкой; при неверном токене (401/403) завершается с кодом 1.
 
-Для `/status`, входа через портал и уведомлений нужен веб-сервис Next.js (`API_URL`).
-Если он не поднят, `/start` и `/help` работают, `/status` отвечает «Сервис временно недоступен».
+Если веб-сервис Next.js недоступен, `/start` (подтверждение входа) и `/notify`
+не смогут достучаться до ядра; `/help` работает, а `/status` просто подсказывает,
+где посмотреть статус на портале (в ядре нет API «статус по ID мессенджера»).
 
 ## Тесты в Docker
 
@@ -85,8 +86,8 @@ sh scripts/run-tests.sh                      # если зависимости �
 docker compose -f docker-compose.test.yml run --rm --build tests
 ```
 
-Тесты состоят из трёх наборов: `tg-bot/tests` (21), `max-bot/tests` (5),
-`tests/contract` (4). Вывод pytest (`-v`) показывает каждый тест по имени.
+Тесты состоят из трёх наборов: `tg-bot/tests` (30), `max-bot/tests` (7),
+`tests/contract` (5). Вывод pytest (`-v`) показывает каждый тест по имени.
 
 ## Локальный запуск без Docker (Windows)
 
@@ -112,10 +113,38 @@ docker compose -f docker-compose.test.yml run --rm --build tests
 | `AUTH_TOKEN_TTL_SECONDS` | Нет | `300` | Время жизни токена авторизации |
 | `TELEGRAM_PROXY_URL` (tg-bot) | Нет | — | Прокси для Telegram Bot API, если `api.telegram.org` недоступен напрямую: `socks5://host:1080`, `socks5://user:pass@host:1080` или `http://host:3128`. Можно перечислить несколько через запятую — бот автоматически переключится на рабочий (проверка каждые 60 с и при старте). Слово `direct` в списке означает прямое подключение (через VPN/обычную сеть). В `tg-bot/.env.example` стоит `direct` + публичные прокси как резерв |
 
+## Совместимость с ядром `Holzzzzz/academy-support-web`
+
+Контракты ботов сверены с ядром (ветка `main`, коммит `b5652b2`) и закреплены
+в `tests/contract/test_bot_contracts.py`:
+
+- `POST /api/auth/confirm` — тело `{token, provider, messenger_user_id (строка),
+  username, first_name, last_name}`, заголовок `X-Internal-Api-Key`; обрабатываются
+  коды `TOKEN_INVALID`, `TOKEN_EXPIRED`, `TOKEN_ALREADY_USED`, `PROVIDER_MISMATCH`,
+  `INVALID_API_KEY`.
+- `PATCH /api/internal/tickets/{id}/status` — тело `{status, provider,
+  admin_messenger_id (строка)}`; коды `INVALID_API_KEY` (401), `NOT_AN_ADMIN` (403),
+  `TICKET_NOT_FOUND` (404), `VALIDATION_ERROR` (400).
+- `POST /notify` — принимает точный payload ядра (`room.number`,
+  `workstations[].label`, `admin_panel_url`, `author.contact_username`) и старый
+  плоский вариант; отвечает `{success: true, data: {delivered, external_message_id}}`.
+- `GET /api/auth/me` в ядре отсутствует, поэтому боты его больше не вызывают.
+
+Чтобы связать ботов с ядром в Docker-сети `academy_net`:
+
+1. Оба контейнера ботов уже подключены к `academy_net`; контейнер ядра должен
+   называться `web` (или укажите его адрес в `API_URL` в обоих `.env`).
+2. `INTERNAL_API_KEY` в `tg-bot/.env`, `max-bot/.env` и в окружении ядра должен
+   быть одинаковым (не короче 16 символов).
+3. В окружении ядра задайте `TELEGRAM_BOT_NOTIFY_URL=http://tg-bot:3001/notify`
+   и `MAX_BOT_NOTIFY_URL=http://max-bot:3002/notify`, а также шаблоны диплинков
+   `TELEGRAM_DEEPLINK_TEMPLATE=https://t.me/<ваш_бот>?start={token}` и
+   `MAX_DEEPLINK_TEMPLATE=https://max.ru/<ваш_бот>?start={token}`.
+
 ## Команды ботов
 
 | Команда | Описание |
 |---|---|
 | `/start` | Приветствие / вход по диплинку `?start=<token>` или 6-значному коду |
-| `/status` | Проверка привязки аккаунта (нужен веб-сервис Next.js) |
+| `/status` | Подсказка, где на портале посмотреть статус входа и привязки (без запроса к API) |
 | `/help` | Справка |
